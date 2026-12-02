@@ -64,26 +64,26 @@ elebake policy trigger add tells-narrow-courier courier-fail
 elebake policy add tells-narrow-stop narrow_stop
 elebake policy trigger add tells-narrow-stop freeze-fail
 elebake policy trigger add tells-narrow-stop shutdown-fail
-elebake stage phase policy add daily-v1 SYSINIT tells-narrow
-elebake stage phase policy add daily-v1 SYSINIT tells-narrow-lock
-elebake stage phase policy add daily-v1 SYSINIT tells-narrow-courier
-elebake stage phase policy add daily-v1 SYSINIT tells-narrow-stop
+elebake stage phase policy add <stage> SYSINIT tells-narrow
+elebake stage phase policy add <stage> SYSINIT tells-narrow-lock
+elebake stage phase policy add <stage> SYSINIT tells-narrow-courier
+elebake stage phase policy add <stage> SYSINIT tells-narrow-stop
 
 # The windows the two thresholds multiply (four times, a thousand times)
 # are the stage's: loader.trust.storage.gap.max.days, loader.trust.smart.step.units.max.
-elebake stage phase show daily-v1
-elebake stage foundation make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1
-elebake stage earlboot test daily-v1 /tmp/ram/boot.kenv          # a captured boot replayed: the narrow gates pass on a quiet boot
-elebake stage make daily-v1                                        # foundation.c carries the gates: a rebuild, then pcr-learn
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1
-elebake stage push daily-v1 b
+elebake stage phase show <stage>
+elebake stage foundation make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
+elebake stage earlboot test <stage> /tmp/ram/boot.kenv          # a captured boot replayed: the narrow gates pass on a quiet boot
+elebake stage make <stage>                                        # foundation.c carries the gates: a rebuild, then pcr-learn
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elebake stage push <stage> b
 # Boot: the narrow gates pass; PcrBank falls once (new loader): pcr-learn.
 # The probes (Anchor list §6.6): Secure Boot off in the setup -> the unlock
 # at kernellock, zdata stays closed (lock), elebake frozen; setup restored,
 # acknowledged, quiet. beacon_act stays unbound until an addressee exists.
-# The acknowledgement: elvboot freeze daily-v1 shows the findings that set
-# the mark (freeze_act), elvboot freeze ack daily-v1 removes it; stage push
+# The acknowledgement: elvboot freeze <stage> shows the findings that set
+# the mark (freeze_act), elvboot freeze ack <stage> removes it; stage push
 # and stage tpm seal refuse while it stands. A rebuild moves PcrBank, an
 # identity tell: the mark after the first boot of a new loader is expected.
 

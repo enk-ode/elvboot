@@ -59,10 +59,11 @@
 #   foundation/macros/<stem>            'type label [defined [else]]'
 
 #@help ___stage_phase_policy_add3
-# @command stage phase policy add <stage> <phase> <policy> [<position>]
-# @summary Bind a policy into a phase of the stage: ensure its prerequisites in the container that hosts the phase, then append it to the phase's policy list (a position inserts instead)
+# @command stage phase policy add <stage> <phase> <policy>
+# @summary Bind a policy into a phase of the stage: ensure its prerequisites in the container that hosts the phase, then append it to the phase's policy list ('stage phase policy insert' places it at a position instead)
 # @group   foundation
 # @example elebake stage phase policy add daily-v1 SYSINIT fish-0
+# @see     stage phase policy insert
 # @see     stage phase policy ensure
 # @see     stage phase policy drop
 #@end
@@ -72,14 +73,19 @@ ___stage_phase_policy_add3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy append '$1' '$2' '$3'"
 }
 
-#@help ___stage_phase_policy_add4
-# @internal 4-arg sibling of 'stage phase policy add': insert at a 1-based
-# position among the phase's policy lines
+#@help ___stage_phase_policy_insert4
+# @command stage phase policy insert <stage> <phase> <policy> <position>
+# @summary Bind a policy into a phase of the stage at a 1-based position among the phase's policy lines: ensure its prerequisites in the container that hosts the phase, then 'stage phase policy insert check' -- a policy already bound is refused (position is placement, not a move: drop first), a position beyond the end plus one is refused
+# @group   foundation
+# @param   position  1-based line among the phase's policies; lines+1 appends
+# @example elebake stage phase policy insert daily-v1 SYSINIT fish-0 1
+# @see     stage phase policy add
+# @see     stage phase policy drop
 #@end
-___stage_phase_policy_add4() {
+___stage_phase_policy_insert4() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase exists '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy ensure '$1' '$2' '$3'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy append '$1' '$2' '$3' '$4'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy insert check '$1' '$2' '$3' '$4'"
 }
 
 #@help ___stage_phase_policy_ensure3
@@ -1058,7 +1064,11 @@ __stage_phase_exists2() {
 }
 
 #@help _stage_phase_policy_append3
-# @internal arity-3 sibling of 'stage phase policy append' (stage phase policy append <stage> <phase> <policy>): Act terminal of 'stage phase policy add': the idempotent append of the policy name to phases/<phase> (dumps replay this line directly; the checks ran at the original binding)
+# @command stage phase policy append <stage> <phase> <policy>
+# @summary Act terminal of 'stage phase policy add': the idempotent append of the policy name to phases/<phase> (dumps replay this line directly; the checks ran at the original binding)
+# @group   foundation
+# @internal
+# @see     stage phase policy add
 #@end
 _stage_phase_policy_append3() {
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/phases'"
@@ -1066,16 +1076,16 @@ _stage_phase_policy_append3() {
         emit_note "stage '$1': policy '$3' bound to $2"
 }
 
-#@help __stage_phase_policy_append4
-# @command stage phase policy append <stage> <phase> <policy> <position>
+#@help __stage_phase_policy_insert_check4
+# @command stage phase policy insert check <stage> <phase> <policy> <position>
 # @summary The policy is bound already: an error line (position is placement, not a move; drop first), else 'stage phase policy place'
 # @group   foundation
 # @internal
-# @see     stage phase policy add
+# @see     stage phase policy insert
 #@end
-__stage_phase_policy_append4() {
+__stage_phase_policy_insert_check4() {
         if grep -qxF "$3" "$ELEBAKE_BASE/stage/$1/phases/$2" 2>/dev/null; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy add: $3 already bound to $2 (position is placement, not a move; drop first)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy insert: $3 already bound to $2 (position is placement, not a move; drop first)'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy place '$1' '$2' '$3' '$4'"
         fi
@@ -1086,14 +1096,14 @@ __stage_phase_policy_append4() {
 # @summary The position is within 1..lines+1: 'stage phase policy splice', else an error line
 # @group   foundation
 # @internal
-# @see     stage phase policy add
+# @see     stage phase policy insert
 #@end
 __stage_phase_policy_place4() {
         local n; n=$(grep -c "" "$ELEBAKE_BASE/stage/$1/phases/$2" 2>/dev/null)
         if line_pos_ok "$4" "${n:-0}"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy splice '$1' '$2' '$3' '$4'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy add: position $4 out of range (1..$((${n:-0} + 1)))'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy insert: position $4 out of range (1..$((${n:-0} + 1)))'"
         fi
 }
 
@@ -1102,7 +1112,7 @@ __stage_phase_policy_place4() {
 # @summary Act terminal: insert the policy at the position of phases/<phase> (the record created when absent)
 # @group   foundation
 # @internal
-# @see     stage phase policy add
+# @see     stage phase policy insert
 #@end
 _stage_phase_policy_splice4() {
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/phases'"

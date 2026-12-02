@@ -1255,20 +1255,15 @@ __restore_replay2() {
 }
 
 #@help ___batch0
-# @internal arity-0 sibling of 'batch' (reads commands from stdin)
+# @internal arity-0 sibling of 'batch': the lines of stdin are the batch -- the generator passes them on, the interpreter of the batch runs them
 #@end
 ___batch0() {
-        local tempfile="$ELEBAKE_BASE/.tmp/batch.$$"
-
-        cat <<EOF
-"\$ELEBAKE_CONTEXT_SCRIPT" cat "$tempfile"
-"\$ELEBAKE_CONTEXT_SCRIPT" batch "$tempfile" true
-EOF
+        cat
 }
 
 #@help __batch1
-# @command batch <file>
-# @summary Execute a file of elebake commands line by line (ELEBAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch <file> false' (no cleanup), else an error line
+# @command batch [<file>]
+# @summary Execute elebake commands line by line, from a file or, without one, from stdin ('elebake dump | elebake batch'; ELEBAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch <file> false' (no cleanup), else an error line
 # @group   database
 # @param   file  file of commands to execute
 # @example elebake batch commands.txt
@@ -1302,7 +1297,7 @@ _batch2() {
         # Save current batch2 interpreter to prevent nested batch double-cutting
         # Nested batches (e.g., a batch that itself emits a batch) should use "cat" interpreter
         # to avoid applying cut -b3- multiple times, which causes truncated output
-        local saved_batch_interpreter="${ELEBAKE_INTERPRETER_batch2:-cat}"
+        local saved_batch_interpreter="$ELEBAKE_INTERPRETER_batch2"
         export ELEBAKE_INTERPRETER_batch2="cat"
 
         # Get batch ID for exit code storage
@@ -1422,7 +1417,7 @@ _batch2() {
         local function_call=$CALL
 
         # Execute command
-        eval "process_arguments $remaining_args"
+        eval "process_arguments $remaining_args" < /dev/null
         local exit_code=$?
 
         # Record result in batch file
@@ -2163,7 +2158,7 @@ __import2() {
 # @command import bootstrap <dump> <bundle>
 # @completion dump files
 # @completion bundle files
-# @summary Import into a database that is not there (no .env layer under ELEBAKE_BASE): the dump is readable and signed, names its profile ('# Profile:' in its header) and carries the openpgp record of its signer ('openpgp add <name> <keyid> [<gnupghome>]'); the signature is verified against the keyring that record names -- an absolute gnupghome that exists here, else YOUR default keyring (a gnupghome inside the database travels in the bundle and serves after the import, not before); then 'import bootstrap <dump> <bundle> <profile> <record> <fingerprint> [<gnupghome>]'. The trust is the keyring's: the first signer a fresh database meets is one whose public key you hold
+# @summary Import into a database that is not there (no .env layer under ELEBAKE_BASE): the dump is readable and signed, names its profile ('# Profile:' in its header) and carries the openpgp record of its signer ('openpgp add <name> <keyid> [<gnupghome>]'); the signature is verified against the keyring that record names -- an absolute gnupghome that exists here, else YOUR default keyring (a gnupghome inside the database travels in the bundle and serves after the import, not before); then 'import bootstrap <dump> <bundle> <profile> <record> <fingerprint> <gnupghome>' (the gnupghome empty for the default keyring). The trust is the keyring's: the first signer a fresh database meets is one whose public key you hold
 # @group   database
 # @example elebake import bootstrap ~/.elebake/db/.resource/elvboot/dump.sh ~/.elebake/db/.resource/elvboot/bundle.tar.gz
 # @see     import
@@ -2207,24 +2202,12 @@ __import_bootstrap2() {
         elif test -z "$rec"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "import bootstrap: $1.asc does not verify against the keyring any of its openpgp records names${why:+ ($why)} -- gpg --import the signer, or bootstrap yourself, pin the key, then import")"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" import bootstrap '$1' '$2' '$profile' '$rec' '$fpr'${rgh:+ '$rgh'}"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" import bootstrap '$1' '$2' '$profile' '$rec' '$fpr' '$rgh'"
         fi
 }
 
-#@help ___import_bootstrap5
-# @internal 'import bootstrap <dump> <bundle> <profile> <record> <fingerprint>': the database bootstrapped (ELEBAKE_ROOT/<name>, the name of the base; 'current' when the base is the db link -- bootstrap link then replaces the scratch directory at db by the link) with the profile, the terminal interpreter pinned to sh (an import is asked for: its acts run; the dump's epilogue sets the source's pins after), the signer pinned under the record name, ELEBAKE_ARCHIVE_ATTEST_KEY set, then 'import <dump> <bundle>' -- every line a FRESH invocation (env -u: the loaded environment dropped; bootstrap takes main's own path as if typed, the lines after it read the environment of the database just made -- a batch's children would inherit the shipped baseline, terminal cat), the batch under sh -e (ELEBAKE_INTERPRETER_import_bootstrap: no database, no batch ring, fail-fast)
-#@end
-___import_bootstrap5() {
-        local name=""
-        name=$(basename "$ELEBAKE_BASE"); test "$name" != db || name=current
-        printf '%s\n' "env -u ELEBAKE_CONTEXT_BOOTSTRAPPED -u ELEBAKE_CACHE_ENV_ARGS \"\$ELEBAKE_CONTEXT_SCRIPT\" bootstrap '$name' '$3'"
-        printf '%s\n' "env -u ELEBAKE_CONTEXT_BOOTSTRAPPED -u ELEBAKE_CACHE_ENV_ARGS \"\$ELEBAKE_CONTEXT_SCRIPT\" setenv ELEBAKE_TERMINAL_INTERPRETER sh"
-        printf '%s\n' "env -u ELEBAKE_CONTEXT_BOOTSTRAPPED -u ELEBAKE_CACHE_ENV_ARGS \"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$4' '$5'"
-        printf '%s\n' "env -u ELEBAKE_CONTEXT_BOOTSTRAPPED -u ELEBAKE_CACHE_ENV_ARGS \"\$ELEBAKE_CONTEXT_SCRIPT\" setenv ELEBAKE_ARCHIVE_ATTEST_KEY '$4'"
-        printf '%s\n' "env -u ELEBAKE_CONTEXT_BOOTSTRAPPED -u ELEBAKE_CACHE_ENV_ARGS \"\$ELEBAKE_CONTEXT_SCRIPT\" import '$1' '$2'"
-}
 #@help ___import_bootstrap6
-# @internal 'import bootstrap <dump> <bundle> <profile> <record> <fingerprint> <gnupghome>': as the 5-argument form, the record pinned with its gnupghome (the keyring the signature verified against)
+# @internal 'import bootstrap <dump> <bundle> <profile> <record> <fingerprint> <gnupghome>': the database bootstrapped (ELEBAKE_ROOT/<name>, the name of the base; 'current' when the base is the db link -- bootstrap link then replaces the scratch directory at db by the link) with the profile, the terminal interpreter pinned to sh (an import is asked for: its acts run; the dump's epilogue sets the source's pins after), the signer pinned under the record name with its gnupghome (the keyring the signature verified against; empty: GnuPG's default), ELEBAKE_ARCHIVE_ATTEST_KEY set, then 'import <dump> <bundle>' -- every line a FRESH invocation (env -u: the loaded environment dropped; bootstrap takes main's own path as if typed, the lines after it read the environment of the database just made -- a batch's children would inherit the shipped baseline, terminal cat), the batch under sh -e (ELEBAKE_INTERPRETER_import_bootstrap: no database, no batch ring, fail-fast)
 #@end
 ___import_bootstrap6() {
         local name=""

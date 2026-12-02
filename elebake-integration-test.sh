@@ -127,7 +127,7 @@ make_source_db() {
   eb "$base" policy trigger add story-policy story-fire > /dev/null
   # binding via the check-free append (the stage has no worktree here --
   # exactly the situation a restore is in; the dump replays this line)
-  eb "$base" stage phase policy append story PHASE_STORY story-policy 1 > /dev/null 2>&1
+  eb "$base" stage phase policy append story PHASE_STORY story-policy > /dev/null 2>&1
   return 0
 }
 

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # Copyright (c) 2026 Dr. Johannes Brügmann
-# help.sh - the generated help system (ported from vpn-switch, its source of
-# truth for mechanically assembled help).
+# help.sh - the generated help system: the source of truth for
+# mechanically assembled help.
 #
 # Help text is assembled from #@help doc-blocks declared above each anchor
 # function. This module owns:
@@ -249,11 +249,11 @@ help_source_files() {
 help_render() {
         local mode="$1" target="${2:-}"
         local ch="" cc="" cg="" cr=""
-        if [ "${ELEBAKE_DISPLAY_ANSI:-0}" = "1" ]; then
+        if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
                 ch="$COLOR_BLUE"; cc="$COLOR_CYAN"; cg="$COLOR_GRAY"; cr="$COLOR_RESET"
         fi
         help_source_files | tr '\n' '\0' | xargs -0 cat 2>>"$LOG_FILE" | awk \
-        -v tool="${ELEBAKE_CONTEXT_TOOL:-elebake}" -v only="$ANCHOR_FUNCTIONS" \
+        -v tool="$ELEBAKE_CONTEXT_TOOL" -v only="$ANCHOR_FUNCTIONS" \
         -v mode="$mode" -v target="$target" -v ctxname="stage" \
         -v ch="$ch" -v cc="$cc" -v cg="$cg" -v cr="$cr" \
         -f "$ELEBAKE_TEMPLATE_DIR/awk/help-render.awk"
@@ -273,12 +273,12 @@ help_render() {
 # @env     ELEBAKE_CONTEXT_TAGLINE  the line after the name (the harness sets it)
 #@end
 _help0() {
-        local c_reset="" c_heading="" c_gray="" tool="${ELEBAKE_CONTEXT_TOOL:-elebake}" example="stage sign"
-        if [ "${ELEBAKE_DISPLAY_ANSI:-0}" = "1" ]; then
+        local c_reset="" c_heading="" c_gray="" tool="$ELEBAKE_CONTEXT_TOOL" example="stage sign"
+        if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
                 c_reset="$COLOR_RESET"; c_heading="$COLOR_BLUE"; c_gray="$COLOR_GRAY"
         fi
         test "$tool" = elebake || example="help"
-        printf '%b\n' "${c_heading}${tool}${c_reset} - ${ELEBAKE_CONTEXT_TAGLINE:-emit-and-inspect tooling for verified boot / tamper detection}"
+        printf '%b\n' "${c_heading}${tool}${c_reset} - $ELEBAKE_CONTEXT_TAGLINE"
         echo ""
         printf '%b\n' "${c_gray}Usage:${c_reset} $tool <command> [arguments]"
         printf '%b\n' "${c_gray}Detail for any command:${c_reset} $tool help <command>   ${c_gray}(e.g. $tool help $example)${c_reset}"
@@ -306,6 +306,20 @@ _help1() {
 #@end
 _help_environment0() {
         cat "$ELEBAKE_TEMPLATE_DIR/manual/topic-environment.md"
+}
+
+#@help _help_environment1
+# @internal arity-1 sibling of 'help environment': the word after it makes a command path (environment init), not the topic -- help_render query
+#@end
+_help_environment1() {
+        help_render query "environment $1"
+}
+
+#@help _help_environment2
+# @internal arity-2 sibling of 'help environment' (three-word command paths, e.g. environment cache on)
+#@end
+_help_environment2() {
+        help_render query "environment $1 $2"
 }
 
 #@help _help2
@@ -345,7 +359,7 @@ _help6() {
 
 #@help ___help_manual0
 # @command help manual
-# @summary Emit the complete manual as Pandoc Markdown, part by part: the title block, the prose building blocks from template/manual/, COMMANDS from the help corpus, ENVIRONMENT from the variable templates -- one truth per content kind (make man renders elebake.8 from it)
+# @summary Emit the complete manual as Pandoc Markdown, part by part: the title block, the prose building blocks of the tool that runs (template/manual/<tool>/), COMMANDS from the help corpus, ENVIRONMENT from the variable templates -- one truth per content kind (make man renders elebake.8 and elvboot.8 from it)
 # @group   setup
 # @returns Pandoc Markdown on stdout (no database required)
 # @example elebake help manual | pandoc -s -f markdown -t man -o docs/elebake.8
@@ -368,17 +382,19 @@ ___help_manual0() {
 
 #@help _help_manual_title0
 # @command help manual title
-# @summary The Pandoc title block of the manual: name, section, author, today's date
+# @summary The Pandoc title block of the manual: the name of the tool that runs, section, author, today's date
 # @group   setup
+# @env     ELEBAKE_CONTEXT_TOOL  the harness's name (elebake, or elvboot when elvboot.sh runs)
 # @see     help manual
 #@end
 _help_manual_title0() {
-        printf '%s\n' "% ELEBAKE(8) elebake | System Manager's Manual" "% Dr. Johannes Brügmann" "% $(date '+%B') $(date '+%e' | tr -d ' '), $(date '+%Y')" ""
+        local tool="$ELEBAKE_CONTEXT_TOOL"
+        printf '%s\n' "% $(printf '%s' "$tool" | tr '[:lower:]' '[:upper:]')(8) $tool | System Manager's Manual" "% Dr. Johannes Brügmann" "% $(date '+%B') $(date '+%e' | tr -d ' '), $(date '+%Y')" ""
 }
 
 #@help ___help_manual_part1
 # @command help manual part <part>
-# @summary One part of the manual page (template/manual/<part>.md): the part exists; then 'help manual part print'
+# @summary One part of the manual page (template/manual/<tool>/<part>.md): the part exists; then 'help manual part print'
 # @group   setup
 # @internal
 # @see     help manual
@@ -390,19 +406,20 @@ ___help_manual_part1() {
 
 #@help __help_manual_part_exists1
 # @command help manual part exists <part>
-# @summary The part is a name and template/manual/<part>.md exists: a comment line, else an error line
+# @summary The part is a name and template/manual/<tool>/<part>.md exists: a comment line, else an error line
 # @group   setup
 # @internal
 # @see     help manual
 # @env     ELEBAKE_TEMPLATE_DIR  where template/manual lives
+# @env     ELEBAKE_CONTEXT_TOOL  the harness's name: the directory of its parts
 #@end
 __help_manual_part_exists1() {
         local ok=yes
         case "$1" in ""|.|..|*[!A-Za-z0-9_.-]*) ok=no ;; esac
-        if test "$ok" = yes && test -f "$ELEBAKE_TEMPLATE_DIR/manual/$1.md"; then
+        if test "$ok" = yes && test -f "$ELEBAKE_TEMPLATE_DIR/manual/$ELEBAKE_CONTEXT_TOOL/$1.md"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'manual part $1 shipped'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'help manual part: template/manual/$1.md missing (or not a part name)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'help manual part: template/manual/$ELEBAKE_CONTEXT_TOOL/$1.md missing (or not a part name)'"
         fi
 }
 
@@ -413,40 +430,51 @@ __help_manual_part_exists1() {
 # @internal
 # @see     help manual
 # @env     ELEBAKE_TEMPLATE_DIR  where template/manual lives
+# @env     ELEBAKE_CONTEXT_TOOL  the harness's name: the directory of its parts
 #@end
 _help_manual_part_print1() {
-        cat "$ELEBAKE_TEMPLATE_DIR/manual/$1.md"; printf '\n'
+        cat "$ELEBAKE_TEMPLATE_DIR/manual/$ELEBAKE_CONTEXT_TOOL/$1.md"; printf '\n'
 }
 
 #@help _help_manual_commands0
 # @command help manual commands
-# @summary The COMMANDS section of the manual, generated from the help corpus and grouped as 'elebake help' groups it
+# @summary The COMMANDS section of the manual, generated from the help corpus of the tool that runs and grouped as its 'help' groups it
 # @group   setup
+# @env     ELEBAKE_CONTEXT_TOOL  the harness's name in the prose; its tables select the commands
 # @see     help manual
 #@end
 _help_manual_commands0() {
-        printf '%s\n' "# COMMANDS" "" "Every command, grouped as \`elebake help\` groups it. \`elebake help <command>\` shows parameters, environment and examples." ""
+        local tool="$ELEBAKE_CONTEXT_TOOL"
+        printf '%s\n' "# COMMANDS" "" "Every command, grouped as \`$tool help\` groups it. \`$tool help <command>\` shows parameters, environment and examples." ""
         help_render manpage
 }
 
 #@help _help_manual_environment0
 # @command help manual environment
-# @summary The ENVIRONMENT section of the manual: one entry per shipped variable template, its @summary as the body -- the templates ARE the corpus (help env reads the same files)
+# @summary The ENVIRONMENT section of the manual: one entry per shipped variable template, its @summary as the body -- the templates ARE the corpus (help env reads the same files); of the pins, those of the functions the tool that runs has
 # @group   setup
 # @env     ELEBAKE_TEMPLATE_DIR  the shipped templates: variables under environment/
 # @env     ELEBAKE_TERMINAL_INTERPRETER  named in the prose as the class default
 # @env     ELEBAKE_INTERPRETER_<function>  named in the prose as the per-function pin
 # @env     ELEBAKE_PROFILE_*  skipped: profiles are install lists, not settings
+# @env     ELEBAKE_CONTEXT_TOOL  the harness whose tables select the pins
 # @see     help manual
 #@end
 _help_manual_environment0() {
-        local f v sm
+        local f v sm stem own
         printf '%s\n' "# ENVIRONMENT" ""
         printf '%s\n' "All configuration lives in \`ELEBAKE_*\` variables, layered as \`.env/local\` (override, written by \`setenv\`), \`.env/default\` (the installed profile) and the shipped templates. Interpreter pins \`ELEBAKE_INTERPRETER_<function>\` decide per function whether emitted shell is displayed or executed: arity-specific before arity-agnostic before the class default (\`ELEBAKE_TERMINAL_INTERPRETER\`, default \`cat\`). Every variable answers \`elebake help env <VAR>\`." ""
         for f in "$ELEBAKE_TEMPLATE_DIR"/environment/ELEBAKE_*; do
                 [ -f "$f" ] || continue
                 v=$(basename "$f")
-                case "$v" in ELEBAKE_PROFILE_*) continue ;; esac
+                case "$v" in
+                        ELEBAKE_PROFILE_*) continue ;;
+                        ELEBAKE_INTERPRETER_*)
+                                stem=${v#ELEBAKE_INTERPRETER_}
+                                case "$stem" in *[!A-Za-z0-9_]*) continue ;; esac
+                                eval "own=\${ANCHOR_STEM_${stem}:-}\${ANCHOR_STEM_${stem%[0-9]}:-}"
+                                [ -n "$own" ] || continue ;;
+                esac
                 sm=$(sed -n 's/^#[ \t]*@summary[ \t]*//p' "$f" | head -n1)
                 [ -n "$sm" ] || continue
                 printf '%s\n' "**$v**" ":   $(printf '%s' "$sm" | sed 's/[<>|]/\\&/g')" ""

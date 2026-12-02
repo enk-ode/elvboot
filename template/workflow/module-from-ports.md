@@ -22,11 +22,11 @@ sudo kldload i915kms                              # now, or the next boot does i
 # Needed only when the kernel must have the module before the root is
 # open (a storage or crypto driver). The module must then ride on the
 # medium, be in the manifest, and it is measured into SoftPcr:
-cd "$HOME/.elebake/db/stage/daily-v1/boot" && mkdir -p modules && cp /boot/modules/<name>.ko modules/ && cd -   # the adopted file (the build does not deliver it): as the operator, never as root
-elebake stage filter add daily-v1 modules/<name>.ko   # curated: include keeps it ("absent from the source, present in boot/")
-elebake stage edit daily-v1 loader.conf           # <name>_load="YES"
-elebake stage include daily-v1
-elebake stage push daily-v1 b
+cd "$HOME/.elebake/db/stage/<stage>/boot" && mkdir -p modules && cp /boot/modules/<name>.ko modules/ && cd -   # the adopted file (the build does not deliver it): as the operator, never as root
+elebake stage filter add <stage> modules/<name>.ko   # curated: include keeps it ("absent from the source, present in boot/")
+elebake stage edit <stage> loader.conf           # <name>_load="YES"
+elebake stage include <stage>
+elebake stage push <stage> b
 # Boot: SoftPcr falls (a new preload), then baseline-relearn with the pair
 #   LOADER_TRUST_SOFTPCR_DIGEST  loader.trust.kernellock.softpcr.sha256
 # -- a rebuild and a PCR round. Prefer case A whenever the module can wait

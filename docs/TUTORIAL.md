@@ -366,7 +366,7 @@ $ ./elebake.sh claim show
 ```
 
 The GATE is AND over its claims; the append order is the evaluation order (`gate
-claim add ... [<position>]` inserts  deliberately). A gate  carries no  secret:
+claim insert ... <position>` places deliberately).  A gate carries no secret:
 the loader compares no password (section 9). Gate names must be C identifiers:
 they  land verbatim  in the  generate, and  `gate show`  now produces  the first
 GATE_DEFINE that fell out of your decisions instead of being typed:
@@ -521,7 +521,7 @@ $ ./elebake.sh stage phase policy add illyria-boot PHASE_LOADER backstop-loaderl
 $ ./elebake.sh stage phase policy add illyria-boot PHASE_LOADER watch-strict
 ```
 
-The binding order is the table order in the C (a `[<position>]` argument inserts
+The binding order is the table  order in the C (`stage phase policy insert` places
 deliberately), and the detail view now renders the table exactly as the emission
 will write it:
 
@@ -685,8 +685,8 @@ $ ./elebake.sh stage prerequisites verify show illyria-boot
 The third  verify entry is this  tutorial's own contribution to  the design: the
 manifest-covered loader  RESERVE is now checked  by verified read on  every boot
 (an unverified reserve is not a reserve). The short spelling `stage prereqs ...`
-works for everything except `add -`  (an alias combinator's child cannot inherit
-your stdin — the long form keeps the pipe).
+works for everything except `add stdin`  (an alias combinator's child cannot
+inherit your stdin — the long form reads it).
 
 > Safety default, remembered: every UNPINNED terminal displays instead
 > of acting (ELEBAKE_TERMINAL_INTERPRETER=cat). Experienced users flip
@@ -706,7 +706,7 @@ The curation is therefore not invented, it is read off the reference:
 ```
 $ ls ~/.elebake/current/stage/smoke1/boot \
     | grep -vE '^(loader\.efi|loader\.efi\.signed|manifest|manifest\.asc)$' \
-    | ./elebake.sh stage filter add illyria-boot -
+    | ./elebake.sh stage filter add stdin illyria-boot
 $ ./elebake.sh stage include illyria-boot ~/.elebake/current/stage/smoke1/boot
 # Included 72 filter entries into boot/ of stage illyria-boot
 $ diff -rq ~/.elebake/current/stage/smoke1/boot \
@@ -826,9 +826,9 @@ provider its own key  files as the kernel does, and stops at  the first key. Its
 verdict is readable after the boot:
 
 ```
-$ kenv loader.trust.kernellock.record
+$ sudo kenv loader.trust.kernellock.record
 geli=f226d506,counter=6,last=2026-09-12T09:21:27,bootms=113470,flags=4,chain=match
-$ kenv loader.trust.kernellock.anchors
+$ sudo kenv loader.trust.kernellock.anchors
 tpm.reset=230/229,tpm.nv=2056/2056,tpm.clock=24985188/24594102,safe=0,nvme.cycles=187/186,unsafe=8
 ```
 
@@ -860,6 +860,10 @@ immutable -- a changed value needs `drop` first:
 elebake stage baseline drop daily-v1 LOADER_TRUST_ACPI_DIGEST
 elebake stage baseline learn daily-v1 LOADER_TRUST_ACPI_DIGEST loader.trust.inventory.acpi.sha256
 ```
+
+Only root reads `loader.trust.*` in the running kenv (mac_bootlock), so the
+batch fetches the value with an act of its own, `stage kenv fetch`, which
+the profile pins to `sudo sh`; `stage kenv learn` takes the same way.
 
 Three witnesses fell on the boots right after they were learned, and each taught
 something:

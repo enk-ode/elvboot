@@ -99,23 +99,31 @@ inttest:
 
 test: archtest unittest inttest
 
-# The manual: docs/elebake.8 is GENERATED from `help manual` against an EMPTY
-# base (no database's pins colour it; prose from
-# template/manual/, commands from the help corpus, environment from the
-# variable templates) -- pandoc is a contributor-only dependency, the
-# generated page is committed. GitHub Pages serves the HTML rendering
-# (docs/ is the Pages source on the public repo). Regenerate after
-# changing help blocks, templates or prose; commit the result.
+# The manuals: docs/elebake.8 and docs/elvboot.8 are GENERATED from `help
+# manual` of each harness against an EMPTY base (no database's pins colour
+# them; prose from template/manual/<tool>/, commands from the help corpus,
+# environment from the variable templates) -- pandoc is a contributor-only
+# dependency, the generated pages are committed. GitHub Pages serves the
+# HTML renderings (docs/ is the Pages source on the public repo; the index
+# is the page of elebake). Regenerate after changing help blocks, templates
+# or prose; commit the result.
+MANTOOLS = elebake elvboot
+MANMIN_elebake = 100
+MANMIN_elvboot = 10
 .PHONY: man man-html
 man:
-	@env ELEBAKE_BASE="$$PWD/.man-root/db" ./elebake.sh help manual > docs/elebake.md.tmp
-	@test $$(grep -c ^\*\* docs/elebake.md.tmp) -gt 100 || { echo "man: help manual produced no command sections -- not overwriting docs/elebake.8" >&2; rm -f docs/elebake.md.tmp; exit 1; }
-	@! grep -q 'CONTEXT_SCRIPT\|^# manual part' docs/elebake.md.tmp || { echo "man: help manual leaked batch or comment lines (a pin of the base coloured it) -- not overwriting docs/elebake.8" >&2; rm -f docs/elebake.md.tmp; exit 1; }
-	pandoc -s -f markdown -t man -o docs/elebake.8 docs/elebake.md.tmp && rm -f docs/elebake.md.tmp
-	@echo "man: docs/elebake.8 ($$(grep -c '^\.SS\|^\.SH' docs/elebake.8) sections)"
+.for t in ${MANTOOLS}
+	@env ELEBAKE_BASE="$$PWD/.man-root/db" ./${t}.sh help manual > docs/${t}.md.tmp
+	@test $$(grep -c ^\*\* docs/${t}.md.tmp) -gt ${MANMIN_${t}} || { echo "man: ${t} help manual produced no command sections -- not overwriting docs/${t}.8" >&2; rm -f docs/${t}.md.tmp; exit 1; }
+	@! grep -q 'CONTEXT_SCRIPT\|^# manual part' docs/${t}.md.tmp || { echo "man: ${t} help manual leaked batch or comment lines (a pin of the base coloured it) -- not overwriting docs/${t}.8" >&2; rm -f docs/${t}.md.tmp; exit 1; }
+	pandoc -s -f markdown -t man -o docs/${t}.8 docs/${t}.md.tmp && rm -f docs/${t}.md.tmp
+	@echo "man: docs/${t}.8 ($$(grep -c '^\.SS\|^\.SH' docs/${t}.8) sections)"
+.endfor
 
 man-html: man
-	mandoc -T html -O style=man.css docs/elebake.8 > docs/elebake.html
+.for t in ${MANTOOLS}
+	mandoc -T html -O style=man.css docs/${t}.8 > docs/${t}.html
+.endfor
 	cp docs/elebake.html docs/index.html
 
 # --- install ------------------------------------------------------------------
@@ -123,7 +131,7 @@ man-html: man
 # /usr/local, needs root), DESTDIR a staging root prepended to every path,
 # BINDIR and MANDIR the targets. A per-user install:
 #
-#   make PREFIX=${HOME} install        -> ~/bin/elebake, ~/share/man/man8/elebake.8
+#   make PREFIX=${HOME} install        -> ~/bin/elebake, ~/bin/elvboot, ~/share/man/man8/elebake.8 and elvboot.8
 #   make PREFIX=${HOME} RUNNER=binary install   -> the same, elebake runs in one process
 #
 # Both land on FreeBSD's defaults: ~/bin is on the login PATH and man(1)
@@ -137,6 +145,7 @@ MANDIR?=	${PREFIX}/share/man/man
 WRAPPER=	${DESTDIR}${BINDIR}/elebake
 HARNESS_WRAPPER=	${DESTDIR}${BINDIR}/elvboot
 MANPAGE=	${DESTDIR}${MANDIR}8/elebake.8
+HARNESS_MANPAGE=	${DESTDIR}${MANDIR}8/elvboot.8
 # bash-completion loads <command> from here on the first Tab. A user
 # install (PREFIX under $HOME) is not ${PREFIX}/share: bash-completion reads
 # the user's completions from ~/.local/share/bash-completion/completions --
@@ -160,7 +169,7 @@ HARNESS_COMPLETION=	${DESTDIR}${COMPLETIONDIR}/elvboot
 #                      database) the wrapper runs elebake.sh
 RUNNER?=	process
 
-install: docs/elebake.8
+install: docs/elebake.8 docs/elvboot.8
 	@mkdir -p ${DESTDIR}${BINDIR} ${DESTDIR}${MANDIR}8
 .if ${RUNNER} == binary
 	@printf '#!/bin/sh\n# elebake wrapper (make install RUNNER=binary from %s)\n# one process for every command; before the database has its\n# environment cache (bootstrap, help without a database) the process runner\nbase=$${ELEBAKE_BASE:-$$HOME/.elebake/db}\nif [ -s "$$base/.env/local/ELEBAKE_CACHE_ENV_ARGS" ]; then\n\texec /bin/sh %s/elebake-binary.sh "$$base" "$$@"\nfi\nexec /bin/sh %s/elebake.sh "$$@"\n' \
@@ -174,17 +183,18 @@ install: docs/elebake.8
 	    '${.CURDIR}' '${.CURDIR}' > ${HARNESS_WRAPPER}.tmp
 	@install -m 0755 ${HARNESS_WRAPPER}.tmp ${HARNESS_WRAPPER} && rm -f ${HARNESS_WRAPPER}.tmp
 	@install -m 0444 docs/elebake.8 ${MANPAGE}
+	@install -m 0444 docs/elvboot.8 ${HARNESS_MANPAGE}
 	@mkdir -p ${DESTDIR}${COMPLETIONDIR}
 	@rm -f ${COMPLETION} && ln -s ${.CURDIR}/completion/elebake.bash ${COMPLETION}
 	@rm -f ${HARNESS_COMPLETION} && ln -s ${.CURDIR}/completion/elvboot.bash ${HARNESS_COMPLETION}
 	@echo "install: ${WRAPPER} -> ${.CURDIR} (RUNNER=${RUNNER})"
 	@echo "install: ${HARNESS_WRAPPER} -> ${.CURDIR}/elvboot.sh"
-	@echo "install: ${MANPAGE}"
+	@echo "install: ${MANPAGE}, ${HARNESS_MANPAGE}"
 	@echo "install: ${COMPLETION}, ${HARNESS_COMPLETION} (bash completion)"
 
 uninstall:
-	@rm -f ${WRAPPER} ${HARNESS_WRAPPER} ${MANPAGE} ${COMPLETION} ${HARNESS_COMPLETION}
-	@echo "uninstall: ${WRAPPER}, ${HARNESS_WRAPPER}, ${MANPAGE}, ${COMPLETION} and ${HARNESS_COMPLETION} removed"
+	@rm -f ${WRAPPER} ${HARNESS_WRAPPER} ${MANPAGE} ${HARNESS_MANPAGE} ${COMPLETION} ${HARNESS_COMPLETION}
+	@echo "uninstall: ${WRAPPER}, ${HARNESS_WRAPPER}, ${MANPAGE}, ${HARNESS_MANPAGE}, ${COMPLETION} and ${HARNESS_COMPLETION} removed"
 
 # --- stage and package ----------------------------------------------------
 # 'stage' lays this checkout out as the package has it: elebake.sh, its
@@ -209,7 +219,7 @@ PKGCOMMIT!=	git rev-parse --short HEAD 2>/dev/null || cat VERSION 2>/dev/null ||
 
 .PHONY: stage package package-clean
 
-stage: docs/elebake.8
+stage: docs/elebake.8 docs/elvboot.8
 	@mkdir -p ${PKGSTAGE}${PKGPREFIX}/bin ${PKGSTAGE}${PKGLIBDIR}/include ${PKGSTAGE}${PKGLIBDIR}/docs \
 	    ${PKGSTAGE}${PKGPREFIX}/share/man/man8 ${PKGSTAGE}${PKGPREFIX}/share/bash-completion/completions \
 	    ${PKGSTAGE}${PKGPREFIX}/share/doc/${PKGNAME}
@@ -218,7 +228,7 @@ stage: docs/elebake.8
 	@install -m 0444 include/*.sh ${PKGSTAGE}${PKGLIBDIR}/include/
 	@cp -R template ${PKGSTAGE}${PKGLIBDIR}/
 	@find ${PKGSTAGE}${PKGLIBDIR}/template -type f -exec chmod 0444 {} \; -o -type d -exec chmod 0755 {} \;
-	@install -m 0444 docs/elebake.8 ${PKGSTAGE}${PKGPREFIX}/share/man/man8/
+	@install -m 0444 docs/elebake.8 docs/elvboot.8 ${PKGSTAGE}${PKGPREFIX}/share/man/man8/
 	@install -m 0444 completion/elebake.bash ${PKGSTAGE}${PKGPREFIX}/share/bash-completion/completions/elebake
 	@install -m 0444 completion/elvboot.bash ${PKGSTAGE}${PKGPREFIX}/share/bash-completion/completions/elvboot
 	@install -m 0444 README.md LICENSE docs/TUTORIAL.md docs/ARCHITECTURE.md docs/QUICKSTART.md ${PKGSTAGE}${PKGPREFIX}/share/doc/${PKGNAME}/

@@ -309,7 +309,10 @@ _stage_baseline_line_int2() {
 ___stage_baseline_learn3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline learn valid '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetched drop '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetch '$1' '$3'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline learn read '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetched drop '$1'"
 }
 
 #@help __stage_baseline_learn_valid2
@@ -329,18 +332,18 @@ __stage_baseline_learn_valid2() {
 
 #@help __stage_baseline_learn_read3
 # @command stage baseline learn read <stage> <MACRO> <kenv-variable>
-# @summary The variable is a published 64-hex digest in the running kenv: rewrite to 'stage baseline add <stage> <MACRO> digest <value>', else an error line (boot the provisioned loader here first)
+# @summary The variable, as stage kenv fetch left it in the scratch, is a published 64-hex digest: rewrite to 'stage baseline add <stage> <MACRO> digest <value>', else an error line (boot the provisioned loader here first)
 # @group   provisioning
 # @internal
 # @see     stage baseline learn
 #@end
 __stage_baseline_learn_read3() {
         local value=""
-        value=$(kenv -q "$3" 2>/dev/null)
+        value=$(cat "$ELEBAKE_BASE/stage/$1/kenv.fetched" 2>/dev/null)
         if printf '%s\n' "$value" | grep -qx '[0-9a-f]\{64\}'; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add '$1' '$2' digest '$value'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline learn: $3 is not a published 64-hex digest on this machine (boot the provisioned loader here first)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline learn: $3 is not a published 64-hex digest on this machine (boot the provisioned loader here first; stage kenv fetch reads it as root)'"
         fi
 }
 
@@ -1364,7 +1367,10 @@ ___stage_dump_kenv1() {
 ___stage_kenv_learn3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv learn valid '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetched drop '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetch '$1' '$3'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv learn read '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv fetched drop '$1'"
 }
 
 #@help __stage_kenv_learn_valid2
@@ -1384,19 +1390,43 @@ __stage_kenv_learn_valid2() {
 
 #@help __stage_kenv_learn_read3
 # @command stage kenv learn read <stage> <key> <kenv-variable>
-# @summary The variable has a value in the running kenv that fits a loader.conf line (no quotes, backslashes, newlines): rewrite to 'stage kenv add <stage> <key> <value>', else an error line (boot the provisioned loader here first)
+# @summary The variable, as stage kenv fetch left it in the scratch, has a value that fits a loader.conf line (no quotes, backslashes, newlines): rewrite to 'stage kenv add <stage> <key> <value>', else an error line (boot the provisioned loader here first)
 # @group   provisioning
 # @internal
 # @see     stage kenv learn
 #@end
 __stage_kenv_learn_read3() {
         local value=""
-        value=$(kenv -q "$3" 2>/dev/null)
+        value=$(cat "$ELEBAKE_BASE/stage/$1/kenv.fetched" 2>/dev/null)
         if test -n "$value" && ! printf '%s' "$value" | grep -q '["\\]' && test "$(printf '%s' "$value" | wc -l | tr -d ' ')" -eq 0; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add '$1' '$2' $(sq "$value")"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage kenv learn: $3 has no value in this kenv (boot the provisioned loader here first)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage kenv learn: $3 has no value in this kenv (boot the provisioned loader here first; stage kenv fetch reads it as root)'"
         fi
+}
+
+#@help _stage_kenv_fetch2
+# @command stage kenv fetch <stage> <kenv-variable>
+# @summary Act terminal: the value of the variable from the running kenv into the stage's scratch kenv.fetched (0600, handed to the owner of the database); a variable without a value leaves the scratch empty. mac_bootlock lets only root read loader.trust.*, so the profile pins it to sudo sh
+# @group   provisioning
+# @internal
+# @see     stage kenv learn
+# @see     stage baseline learn
+#@end
+_stage_kenv_fetch2() {
+        local file="$ELEBAKE_BASE/stage/$1/kenv.fetched"
+        printf '%s\n' "umask 077; kenv -q $(sq "$2") > $(sq "$file") 2>/dev/null; chown $(sq "$(id -un)") $(sq "$file")"
+}
+
+#@help _stage_kenv_fetched_drop1
+# @command stage kenv fetched drop <stage>
+# @summary Act terminal: the scratch of stage kenv fetch removed -- before the fetch, so a fetch that is shown and not run leaves nothing an earlier one wrote, and after the value is recorded
+# @group   provisioning
+# @internal
+# @see     stage kenv fetch
+#@end
+_stage_kenv_fetched_drop1() {
+        printf '%s\n' "$MODIFY_FILE_REMOVE $(sq "$ELEBAKE_BASE/stage/$1/kenv.fetched")"
 }
 
 #@help ___stage_keys1
@@ -1675,6 +1705,7 @@ ___stage_loaderconf_mk1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage loaderconf named '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv mask valid"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage leafs '$1' require"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage boot leafs '$1' require"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage loaderconf write '$1'"
@@ -1695,16 +1726,34 @@ __stage_loaderconf_named1() {
         fi
 }
 
-#@help _stage_loaderconf_write1
-# @command stage loaderconf write <stage>
-# @summary Act terminal: the script that writes boot/loader.trust.conf.new from the kenv records (one key="value" per record, byte order, deterministic) and moves it into place, mode 0644
+#@help __stage_kenv_mask_valid0
+# @command stage kenv mask valid
+# @summary ELEBAKE_KENV_MASK is - (no leaf) or words of lower-case letters, digits, _ and . (leaves of loader.trust.<gate>): a comment line, else an error line
 # @group   provisioning
 # @internal
+# @see     stage loaderconf mk
+# @see     stage earlboot mk
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that leave the kenv once earlboot has read them
+#@end
+__stage_kenv_mask_valid0() {
+        if printf '%s\n' "$ELEBAKE_KENV_MASK" | grep -qx -e '-' -e '[a-z][a-z0-9_.]*\( [a-z][a-z0-9_.]*\)*'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment $(sq "kenv mask: $ELEBAKE_KENV_MASK")"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "ELEBAKE_KENV_MASK: words of lower-case letters, digits, _ and . with one space between, or - for none: ${ELEBAKE_KENV_MASK:-}")"
+        fi
+}
+
+#@help _stage_loaderconf_write1
+# @command stage loaderconf write <stage>
+# @summary Act terminal: the script that writes boot/loader.trust.conf.new -- elvboot.kenv.mask from ELEBAKE_KENV_MASK unless it is - (what mac_bootlock lets root unset), then the kenv records (one key="value" per record, byte order, deterministic) -- and moves it into place, mode 0644
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that leave the kenv once earlboot has read them
 # @see     stage loaderconf mk
 #@end
 _stage_loaderconf_write1() {
         cat <<EOF
-{ printf '# generated by elebake stage loaderconf mk -- do not edit\\n'; for f in '$ELEBAKE_BASE/stage/$1'/kenv/*; do test -f "\$f" && printf '%s="%s"\\n' "\${f##*/}" "\$(sed -n 1p "\$f")"; done; } > '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf.new'
+{ printf '# generated by elebake stage loaderconf mk -- do not edit\\n'; $(case "$ELEBAKE_KENV_MASK" in -) ;; *) printf "printf 'elvboot.kenv.mask=\"%%s\"\\\\n' %s; " "$(sq "$ELEBAKE_KENV_MASK")" ;; esac)for f in '$ELEBAKE_BASE/stage/$1'/kenv/*; do test -f "\$f" && printf '%s="%s"\\n' "\${f##*/}" "\$(sed -n 1p "\$f")"; done; } > '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf.new'
 mv -f '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf.new' '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf' && chmod 0644 '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf'
 printf '# loader.trust.conf of %s written -- stage manifest, sign, push to arm it\\n' '$1' >&2
 EOF
@@ -1720,6 +1769,7 @@ EOF
 ___stage_loaderconf_check1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage loaderconf exists '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv mask valid"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage loaderconf compare '$1'"
 }
 
@@ -1740,15 +1790,16 @@ __stage_loaderconf_exists1() {
 
 #@help _stage_loaderconf_compare1
 # @command stage loaderconf compare <stage>
-# @summary Act terminal: the script that renders the records to a temporary file and compares it with boot/loader.trust.conf (agreement one line, drift as a diff: - medium, + database)
+# @summary Act terminal: the script that renders the records to a temporary file and compares it with boot/loader.trust.conf (agreement one line, drift as a diff: - medium, + database); the mask line as stage loaderconf write renders it
 # @group   provisioning
 # @internal
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that leave the kenv once earlboot has read them
 # @see     stage loaderconf check
 #@end
 _stage_loaderconf_compare1() {
         cat <<EOF
 t=\$(mktemp) || exit 1
-{ printf '# generated by elebake stage loaderconf mk -- do not edit\\n'; for f in '$ELEBAKE_BASE/stage/$1'/kenv/*; do test -f "\$f" && printf '%s="%s"\\n' "\${f##*/}" "\$(sed -n 1p "\$f")"; done; } > "\$t"
+{ printf '# generated by elebake stage loaderconf mk -- do not edit\\n'; $(case "$ELEBAKE_KENV_MASK" in -) ;; *) printf "printf 'elvboot.kenv.mask=\"%%s\"\\\\n' %s; " "$(sq "$ELEBAKE_KENV_MASK")" ;; esac)for f in '$ELEBAKE_BASE/stage/$1'/kenv/*; do test -f "\$f" && printf '%s="%s"\\n' "\${f##*/}" "\$(sed -n 1p "\$f")"; done; } > "\$t"
 if cmp -s "\$t" '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf'; then printf '# loaderconf of %s: agrees with the records\\n' '$1'; else printf '# loaderconf DRIFT of %s (- medium, + database):\\n' '$1'; diff '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf' "\$t" | sed 's/^/#   /'; fi
 rm -f "\$t"
 EOF

@@ -109,7 +109,7 @@ __report_stage_exists1() {
 # @see     report
 #@end
 _report_render3() {
-        printf 'sh %s %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/render.sh")" "$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}")" "$(sq "$1")" "$(sq "$2")" "$(sq "$3")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "$ELEBAKE_BASE")"
+        printf 'sh %s %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/render.sh")" "$(sq "$ELEBAKE_STATE_DB")" "$(sq "$1")" "$(sq "$2")" "$(sq "$3")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "$ELEBAKE_BASE")"
 }
 
 #@help ___report_forensic1
@@ -141,7 +141,7 @@ _report_forensic_render1() {
         local commit=""
         commit=$(git -C "$ELEBAKE_LIBDIR" rev-parse --short HEAD 2>/dev/null)
         test -n "$commit" || commit=$(head -n1 "$ELEBAKE_LIBDIR/VERSION" 2>/dev/null)
-        printf 'sh %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/forensic.sh")" "$(sq "$ELEBAKE_BASE")" "$(sq "$1")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "elebake $ELEBAKE_FORMAT ${commit:-unknown}")" "$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}")"
+        printf 'sh %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/forensic.sh")" "$(sq "$ELEBAKE_BASE")" "$(sq "$1")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "elebake $ELEBAKE_FORMAT ${commit:-unknown}")" "$(sq "$ELEBAKE_STATE_DB")"
 }
 
 #@help ___report_sign2
@@ -244,8 +244,8 @@ ___freeze_ack1() {
 # @see     freeze
 #@end
 _freeze_lines1() {
-        local f; f=$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}/freeze")
-        printf 'if test -s %s; then cat %s; else printf %s; fi\n' "$f" "$f" "$(sq "# no freeze mark under ${ELEBAKE_STATE_DB:-/var/db/elvboot} (freeze_act writes it)\n")"
+        local f; f=$(sq "$ELEBAKE_STATE_DB/freeze")
+        printf 'if test -s %s; then cat %s; else printf %s; fi\n' "$f" "$f" "$(sq "# no freeze mark under $ELEBAKE_STATE_DB (freeze_act writes it)\n")"
 }
 
 #@help _freeze_clear1
@@ -258,8 +258,8 @@ _freeze_lines1() {
 #@end
 _freeze_clear1() {
         local f="" j=""
-        f=$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}/freeze")
-        j=$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}/acknowledged")
+        f=$(sq "$ELEBAKE_STATE_DB/freeze")
+        j=$(sq "$ELEBAKE_STATE_DB/acknowledged")
         printf 'if test -s %s; then sed "s/^/$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ) acknowledged: /" %s >> %s && chmod 0600 %s; fi\n' "$f" "$f" "$j" "$j"
         printf 'rm -f %s && printf %s\n' "$f" "$(sq '# freeze mark acknowledged and removed (journal: acknowledged)\n')"
 }

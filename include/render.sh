@@ -50,6 +50,7 @@ ___stage_earlboot_mk1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage requirements ensure earlboot '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv mask valid"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container prepare '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header earlboot '$1' > '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f.new'"
@@ -59,6 +60,7 @@ ___stage_earlboot_mk1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render prologue >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' SYSINIT >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' MOUNTED >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render epilogue >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook install '$1' '$f'"
 }
@@ -76,6 +78,7 @@ ___stage_earlboot_test2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump readable '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv mask valid"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container prepare '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header earlboot '$1' > '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f'"
@@ -84,6 +87,7 @@ ___stage_earlboot_test2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render prologue >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' SYSINIT >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' MOUNTED >> '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render epilogue >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook test run '$1' earlboot '$f'"
 }
@@ -498,6 +502,7 @@ ___stage_container_render_constants1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant marker '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant images '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant mail to"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant kenv mask"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant verdicts"
 }
 
@@ -507,10 +512,23 @@ ___stage_container_render_constants1() {
 # @group   foundation
 # @internal
 # @see     stage container render constants
-# @see     ELEBAKE_MAIL_TO
+# @env     ELEBAKE_MAIL_TO  the address the boot's snapshot is mailed to; empty sends nothing
 #@end
 _stage_constant_mail_to0() {
         printf 'readonly ELV_MAIL_TO=%s\n' "$(sq "${ELEBAKE_MAIL_TO:-}")"
+}
+
+#@help _stage_constant_kenv_mask0
+# @command stage constant kenv mask
+# @summary Print readonly ELV_KENV_MASK from the engine's ELEBAKE_KENV_MASK: the leaves of loader.trust.<gate> earlboot takes out of the kenv after its phases (elv_epilogue); the mask -, nothing goes
+# @group   foundation
+# @internal
+# @see     stage container render constants
+# @see     stage kenv mask valid
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that leave the kenv once earlboot has read them
+#@end
+_stage_constant_kenv_mask0() {
+        printf 'readonly ELV_KENV_MASK=%s\n' "$(sq "${ELEBAKE_KENV_MASK#-}")"
 }
 
 #@help _stage_constant_word_secret1
@@ -704,7 +722,7 @@ _stage_mock_dump1() {
 #@end
 _stage_mock_functions0() {
         printf '%s\n' 'elv_mock_lookup() { /usr/bin/sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$ELV_MOCK_DUMP" | /usr/bin/head -1; }'
-        printf '%s\n' 'elv_mock_kenv() { [ "$1" = -q ] && shift; [ $# -gt 0 ] || { /bin/cat "$ELV_MOCK_DUMP"; return 0; }; /usr/bin/grep -q "^$1=" "$ELV_MOCK_DUMP" || return 1; elv_mock_lookup "$1"; }'
+        printf '%s\n' 'elv_mock_kenv() { [ "$1" = -q ] && shift; [ "$1" = -u ] && { printf "mock: kenv -u %s\n" "$2" >&2; return 0; }; [ $# -gt 0 ] || { /bin/cat "$ELV_MOCK_DUMP"; return 0; }; /usr/bin/grep -q "^$1=" "$ELV_MOCK_DUMP" || return 1; elv_mock_lookup "$1"; }'
         printf '%s\n' 'elv_mock_sysctl() { [ "$1" = -n ] && shift; /usr/bin/grep -q "^sysctl.$1=" "$ELV_MOCK_DUMP" || return 1; elv_mock_lookup "sysctl.$1"; }'
         printf '%s\n' 'elv_mock_kldstat() { /usr/bin/grep -q "^kldstat.$3=" "$ELV_MOCK_DUMP"; }'
         printf '%s\n' 'elv_mock_silent() { return 1; }'
@@ -774,6 +792,18 @@ __stage_container_render_functions2() {
 #@end
 _stage_container_render_prologue0() {
         printf '\nelv_prologue\n'
+}
+
+#@help _stage_container_render_epilogue0
+# @command stage container render epilogue
+# @summary Print the one call that runs after the phases of earlboot: elv_epilogue, which takes the leaves of ELV_KENV_MASK out of the kenv
+# @group   foundation
+# @internal
+# @see     stage earlboot mk
+# @see     stage constant kenv mask
+#@end
+_stage_container_render_epilogue0() {
+        printf '\nelv_epilogue\n'
 }
 
 #@help _stage_container_render_footer0

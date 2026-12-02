@@ -14,21 +14,21 @@
 # gate, which the decoy boot does not bind.
 
 elebake trigger add duress-count-pass when_pass duress_count_act   # the trigger: the class matched, the counter rises (spool line duress-count: pass, unconfirmed or fail)
-elebake answer show daily-v1                                        # the classes and their policies; the coercion classes are the ones bound to shutdown-pass
+elebake answer show <stage>                                        # the classes and their policies; the coercion classes are the ones bound to shutdown-pass
 elebake policy show fish-0                                          # the class's triggers in order: shutdown-pass is the last
 
 elebake policy trigger drop fish-0 shutdown-pass                    # the stop leaves ...
 elebake policy trigger add fish-0 duress-count-pass                 # ... the counter takes the end of the list ...
 elebake policy trigger add fish-0 shutdown-pass                     # ... and the stop follows it again
 # The same three lines for every other coercion class (fish-7, fish-8,
-# fish-9 on illyria) and for the template they were made from (answer
-# policy show daily-v1 <template>), so a class added later inherits it.
+# fish-9 on <host>) and for the template they were made from (answer
+# policy show <stage> <template>), so a class added later inherits it.
 
-elebake stage phase show daily-v1 SYSINIT          # the tables as earlboot will carry them: duress_count_act before shutdown_act
-elebake stage foundation check daily-v1           # every reference resolves against the checkout's catalog (earlboot/action.sh has duress_count_act)
-elebake stage foundation make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1    # SYSINIT is earlboot's: no rebuild of the loader
-elebake stage push daily-v1 b
+elebake stage phase show <stage> SYSINIT          # the tables as earlboot will carry them: duress_count_act before shutdown_act
+elebake stage foundation check <stage>           # every reference resolves against the checkout's catalog (earlboot/action.sh has duress_count_act)
+elebake stage foundation make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>    # SYSINIT is earlboot's: no rebuild of the loader
+elebake stage push <stage> b
 
 # The probe (test plan, paper checked first): boot with the owner
 # passphrase, answer the sentinel with a coercion class -> the spool line

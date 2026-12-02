@@ -21,10 +21,10 @@ elebake setenv ELEBAKE_MAIL_TO <owner>+<host>.elvboot.boot@<domain>
 elebake trigger add mail-always when_always mail_act
 elebake policy trigger add runtime-watch mail-always              # STARTUP, after kenv-always
 elebake policy trigger add shutdown-anchor mail-always            # SHUTDOWN, after kenv-always
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1   # no rebuild: the hooks only
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>   # no rebuild: the hooks only
 # Before the install, a replay without root: the tee mock prints the mail
 # (headers and body) in place of sendmail:
-#   elebake stage elvbootd test daily-v1 STARTUP /tmp/ram/boot.kenv
+#   elebake stage elvbootd test <stage> STARTUP /tmp/ram/boot.kenv
 # Boot: the mail arrives; its body is /var/db/elvboot/boots/<stamp>-<counter>.kenv.
 # Mail of the host: the MTA's smarthost and the recipient's folder rule
 # (Infrastruktur, Konzepte/proton-sync-architektur.md, Systemmails).

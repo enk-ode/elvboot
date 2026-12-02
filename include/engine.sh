@@ -547,8 +547,8 @@ env_resolve_file() {
 
 # resolve_item <dir> [<name>] [<strict>]
 # The uniform "name / default / random" resolution automatism used across DB
-# directories of symlinks (keys/, stage/, .staging/*/keys/), modeled on
-# vpn-switch's resolve_session_id. $dir is relative to $ELEBAKE_BASE.
+# directories of symlinks (keys/, stage/, .staging/*/keys/). $dir is
+# relative to $ELEBAKE_BASE.
 #   1. <name> given and <dir>/<name> is a symlink -> basename of its target
 #   2. else <dir>/default is a symlink            -> basename of its target
 #   3. else <strict> non-empty                    -> return 1 (FAIL-CLOSED)
@@ -574,8 +574,7 @@ install_layout() {
 # is_pseudo_backend <name> — true if <name> is NOT a real signing backend:
 # a hidden (.*) directory, or one listed in ELEBAKE_PSEUDO_BACKEND (e.g. stage).
 # Lets `___prerequisites_verify0` enumerate the real backends (pkcs11, openpgp)
-# from `ls $ELEBAKE_BASE` without hardcoding their names (mirrors vpn-switch's
-# is_pseudo_protocol / PSEUDO_PROTOCOL).
+# from `ls $ELEBAKE_BASE` without hardcoding their names.
 is_pseudo_backend() {
   case "$1" in .*) return 0 ;; esac
   local p
@@ -711,7 +710,7 @@ dump_signature_status() {
 # ram_dir -- the RAM disk of the database: ELEBAKE_TPM_WORKDIR, absolute or
 # relative to the database (the shipped default .ram)
 ram_dir() {
-  local d="${ELEBAKE_TPM_WORKDIR:-.ram}"
+  local d="$ELEBAKE_TPM_WORKDIR"
   case "$d" in /*) ;; *) d="$ELEBAKE_BASE/$d" ;; esac
   printf '%s\n' "$d"
 }
@@ -936,11 +935,12 @@ produce_with_exit() {
 	trace_log "|" "produce_with_exit" "ENTRY: ELEBAKE_CONTEXT_CALL='$ELEBAKE_CONTEXT_CALL'"
 
 	set +e  # Temporarily disable errexit to capture exit code
-	# Close stdin to prevent reading from inherited pipes (nested pipeline issue)
+	# The generator inherits the caller's stdin: a form that takes its input
+	# from stdin reads it here. The batch runner gives its lines none.
 	# Stderr flows naturally (not captured) to allow LOG_FILE redirections to work
 	# A subshell: an exit inside the dispatched function ends the subshell,
 	# not this one, and the exit code reaches the file below
-	( dispatch ) </dev/null > "$stdout_file"
+	( dispatch ) > "$stdout_file"
 	local dispatch_exit=$?
 	trace_log "|" "produce_with_exit" "dispatch returned: $dispatch_exit before set -e"
 	set -e  # Re-enable errexit

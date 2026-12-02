@@ -27,10 +27,10 @@
 # wrote its labels: WitnessLabels, zempty differ -- the witness saw the
 # decoy boot, as it should.
 
-kenv | grep -i "recordlock.failed\|tpm.keyfile\|geli.slot\|witness.state\|halt.count"   # the picture above, nothing else
+sudo kenv | grep -i "recordlock.failed\|tpm.keyfile\|geli.slot\|witness.state\|halt.count"   # the picture above, nothing else
 
-elvboot freeze daily-v1                           # the identity tells froze the stage (WitnessLabels, HaltQuiet, GeliSlot): read ...
-elvboot freeze ack daily-v1                       # ... and acknowledge, or stage tpm seal and stage push refuse
+elvboot freeze <stage>                           # the identity tells froze the stage (WitnessLabels, HaltQuiet, GeliSlot): read ...
+elvboot freeze ack <stage>                       # ... and acknowledge, or stage tpm seal and stage push refuse
 
 # The seal anew, the short form of tpm-seal: the storage key, the record
 # counter, the halt index and the time anchor stand. The duress index back
@@ -39,24 +39,24 @@ elvboot freeze ack daily-v1                       # ... and acknowledge, or stag
 # passphrase is the one slot 0 was set with (geli setkey -J): a new one
 # would open the object and leave the disks closed.
 elebake ram open
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-reflected-v1 | base64 -d > ~/.elebake/db/.ram/secret.bin
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/zempty-tpm-v1 | base64 -d > ~/.elebake/db/.ram/zempty.bin
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex
-elebake stage tpm duress reset daily-v1
-elebake stage kenv drop daily-v1 loader.trust.tpm.duress.count.sealed
-elebake stage tpm duress count daily-v1
-elebake stage tpm duress count record daily-v1
-elebake stage tpm seal read daily-v1 duress
-elebake stage tpm policy daily-v1
-elebake stage tpm seal daily-v1 owner ~/.elebake/db/.ram/secret.bin
-elebake stage tpm seal daily-v1 duress ~/.elebake/db/.ram/zempty.bin
-elebake stage tpm probe daily-v1 owner ~/.elebake/db/.ram/secret.bin
-elebake stage tpm probe daily-v1 duress ~/.elebake/db/.ram/zempty.bin
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-reflected-v1 | base64 -d > ~/.elebake/db/.ram/secret.bin
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/zempty-tpm-v1 | base64 -d > ~/.elebake/db/.ram/zempty.bin
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex
+elebake stage tpm duress reset <stage>
+elebake stage kenv drop <stage> loader.trust.tpm.duress.count.sealed
+elebake stage tpm duress count <stage>
+elebake stage tpm duress count record <stage>
+elebake stage tpm seal read <stage> duress
+elebake stage tpm policy <stage>
+elebake stage tpm seal <stage> owner ~/.elebake/db/.ram/secret.bin
+elebake stage tpm seal <stage> duress ~/.elebake/db/.ram/zempty.bin
+elebake stage tpm probe <stage> owner ~/.elebake/db/.ram/secret.bin
+elebake stage tpm probe <stage> duress ~/.elebake/db/.ram/zempty.bin
 elebake stage tpm clean
 
 # The halt, when the loader halted (workflow halt-relearn):
-elebake stage kenv drop daily-v1 loader.trust.recordlock.halt.expected
-elebake stage kenv learn daily-v1 loader.trust.recordlock.halt.expected loader.trust.recordlock.halt.sha256
+elebake stage kenv drop <stage> loader.trust.recordlock.halt.expected
+elebake stage kenv learn <stage> loader.trust.recordlock.halt.expected loader.trust.recordlock.halt.sha256
 
 # The rescue carries the database: the records above into its image
 # (workflow rescue-refresh, the tools unchanged), the RAM disk still open
@@ -65,34 +65,34 @@ elebake stage kenv learn daily-v1 loader.trust.recordlock.halt.expected loader.t
 # can never be inside the image, the production's database and the paper
 # hold them.
 elebake export redacted ~/.elebake/db/.resource/elvboot/dump.sh ~/.elebake/db/.resource/elvboot/bundle.tar.gz
-elebake stage rescue dataset open daily-v1
-elebake stage rescue package build daily-v1
-elebake stage rescue build daily-v1
-elebake stage rescue baseline daily-v1            # the token's PIN at the very end of the build: when pinentry timed out, this signs alone
-elebake stage rescue dataset close daily-v1
-elebake stage rescue snapshot daily-v1
-elebake stage rescue passphrase daily-v1
-elebake stage rescue push daily-v1 b              # card b in the slot
-elebake stage rescue verify daily-v1 b
-elebake stage witness measure daily-v1            # zcard-b, and zempty: its receipt after the decoy boot
-elebake stage witness measure full daily-v1
-elebake stage rescue push daily-v1 a              # card a in the slot
-elebake stage rescue verify daily-v1 a
-elebake stage witness measure daily-v1
-elebake stage witness measure full daily-v1
-elebake stage witness conf daily-v1
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex   # stage tpm clean took the file with the auth hashes: once more for the anchor
-elebake stage witness anchor daily-v1
+elebake stage rescue dataset open <stage>
+elebake stage rescue package build <stage>
+elebake stage rescue build <stage>
+elebake stage rescue baseline <stage>            # the token's PIN at the very end of the build: when pinentry timed out, this signs alone
+elebake stage rescue dataset close <stage>
+elebake stage rescue snapshot <stage>
+elebake stage rescue passphrase <stage>
+elebake stage rescue push <stage> b              # card b in the slot
+elebake stage rescue verify <stage> b
+elebake stage witness measure <stage>            # zcard-b, and zempty: its receipt after the decoy boot
+elebake stage witness measure full <stage>
+elebake stage rescue push <stage> a              # card a in the slot
+elebake stage rescue verify <stage> a
+elebake stage witness measure <stage>
+elebake stage witness measure full <stage>
+elebake stage witness conf <stage>
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex   # stage tpm clean took the file with the auth hashes: once more for the anchor
+elebake stage witness anchor <stage>
 elebake ram close
-elebake stage witness show daily-v1               # the receipt lines: paper and the public commit
+elebake stage witness show <stage>               # the receipt lines: paper and the public commit
 
-elebake stage loaderconf mk daily-v1
-elebake stage include daily-v1
-elebake stage push daily-v1 a                     # the conf is in the signed manifest, no rebuild
+elebake stage loaderconf mk <stage>
+elebake stage include <stage>
+elebake stage push <stage> a                     # the conf is in the signed manifest, no rebuild
 # Boot a with the owner's passphrase: TpmKeyfile passes (slot 0), HaltQuiet
 # passes, the witnesses and the anchor match -- and the chain starts anew
 # once more, back to slot 0's key: recordlock falls as before, the unlock
 # passphrase is asked once. The boot after that is silent. Then the other
 # card:
-elebake stage push daily-v1 b
+elebake stage push <stage> b
 # Boot b: ChainOnMedium and MediumSwitch of the card change, nothing else.

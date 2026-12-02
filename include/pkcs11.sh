@@ -5,7 +5,7 @@
 # Copyright (c) 2026 Dr. Johannes Brügmann
 # elebake pkcs11 - PKCS#11 (HSM/token) signing-key registry.
 #
-# A key "backend kind" = a top-level object (like vpn-switch's wireguard/openvpn).
+# A key "backend kind" = a top-level object.
 # Keys are DB objects: pkcs11/<name>/ holds ONLY public material + references
 # (uri, cert) -- never the private key, which lives on the token.
 #
@@ -99,7 +99,7 @@ __pkcs11_bridge_set0() {
         if test -n "$lib"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pkcs11 bridge library $lib'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'pkcs11 prerequisites: ELEBAKE_PKCS11_${ELEBAKE_PKCS11_BRIDGE:-engine} library not set (environment init minimal)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'pkcs11 prerequisites: ELEBAKE_PKCS11_$ELEBAKE_PKCS11_BRIDGE library not set (environment init minimal)'"
         fi
 }
 
@@ -207,11 +207,7 @@ ___pkcs11_dump0() {
 # @see     key import
 #@end
 __pkcs11_import2() {
-        if true; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pkcs11 '$1' '$2'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pkcs11 '$1' '$2'"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pkcs11 '$1' '$2'"
 }
 
 #@help ___pkcs11_collect0

@@ -18,11 +18,11 @@ elebake claim add geli-headers measure_geli - - geli-headers
 elebake claim add partition-tables measure_gpt - - partition-tables
 elebake gate claim add inventory geli-headers
 elebake gate claim add inventory partition-tables
-elebake stage site mk daily-v1                    # the digests measured now (root for the raw reads: the disks acts are pinned sudo sh)
-elebake stage make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1
-elebake stage push daily-v1 b
+elebake stage site mk <stage>                    # the digests measured now (root for the raw reads: the disks acts are pinned sudo sh)
+elebake stage make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elebake stage push <stage> b
 # Boot: GeliHeaders and PartitionTables pass, PcrBank falls once (new
 # loader): pcr-learn. The cards are not in the disks record: the two cards
 # differ in size and carry their own tables -- the card is witnessed by

@@ -15,14 +15,14 @@
 # back, the TPM clock and the disks' power-on hours.
 
 # --- the leafs (template/tbl/boot-leafs.tbl, gate-free) ---
-elebake stage kenv add daily-v1 loader.trust.tpm.anchor.nv 0x01c10e22
-elebake stage kenv add daily-v1 loader.trust.tpm.shutdown.nv 0x01c10e23
-elebake stage kenv add daily-v1 loader.trust.tpm.cap.pcr 14          # not in pcr.require, not in keyfile.pcrs
-elebake stage kenv add daily-v1 loader.trust.storage.gap.max.days 7  # a week unpowered is an unlock; start generous, judge after a series of boots
-elebake stage kenv add daily-v1 loader.trust.clock.skew.s 300
-elebake stage kenv add daily-v1 loader.trust.smart.step.units.max 64  # NVMe data units of 512,000 bytes: a boot reads a few, a clone terabytes
-elebake stage kenv add daily-v1 loader.trust.firmware.counter.var ea1fcaee-3a77-4bb8-9b98-518e75d29a99-MotherBoardHealth:8:4   # the firmware's boot counter (Insyde: bytes 8-11)
-elebake stage kenv add daily-v1 loader.trust.firmware.moving.var ea1fcaee-3a77-4bb8-9b98-518e75d29a99-MotherBoardHealth:0:8    # its moving part (bytes 0-7), never the same twice
+elebake stage kenv add <stage> loader.trust.tpm.anchor.nv 0x01c10e22
+elebake stage kenv add <stage> loader.trust.tpm.shutdown.nv 0x01c10e23
+elebake stage kenv add <stage> loader.trust.tpm.cap.pcr 14          # not in pcr.require, not in keyfile.pcrs
+elebake stage kenv add <stage> loader.trust.storage.gap.max.days 7  # a week unpowered is an unlock; start generous, judge after a series of boots
+elebake stage kenv add <stage> loader.trust.clock.skew.s 300
+elebake stage kenv add <stage> loader.trust.smart.step.units.max 64  # NVMe data units of 512,000 bytes: a boot reads a few, a clone terabytes
+elebake stage kenv add <stage> loader.trust.firmware.counter.var ea1fcaee-3a77-4bb8-9b98-518e75d29a99-MotherBoardHealth:8:4   # the firmware's boot counter (Insyde: bytes 8-11)
+elebake stage kenv add <stage> loader.trust.firmware.moving.var ea1fcaee-3a77-4bb8-9b98-518e75d29a99-MotherBoardHealth:0:8    # its moving part (bytes 0-7), never the same twice
 
 # --- the TPM: the two indices under the two states of the cap PCR ---
 # A database initialised before these acts existed lacks their interpreter
@@ -31,9 +31,9 @@ elebake stage kenv add daily-v1 loader.trust.firmware.moving.var ea1fcaee-3a77-4
 elebake setenv ELEBAKE_INTERPRETER_stage_tpm_anchor_make 'sudo sh'
 elebake setenv ELEBAKE_INTERPRETER_stage_medium_stamp_write 'sudo sh'
 elebake ram open
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex    # the TPM's owner password (workflow tpm-seal): the indices are defined as the owner
-elebake stage tpm anchor daily-v1
-elebake stage tpm status daily-v1
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex    # the TPM's owner password (workflow tpm-seal): the indices are defined as the owner
+elebake stage tpm anchor <stage>
+elebake stage tpm status <stage>
 elebake ram close
 
 # --- the loader: recordlock takes the four, tellwatch the three tells ---
@@ -67,7 +67,7 @@ elebake gate claim add tellwatch firmware-boot-step             # a tell first: 
 elebake gate claim add tellwatch firmware-moved
 elebake policy add watch-tells tellwatch
 elebake policy trigger add watch-tells publish-always
-elebake stage phase policy add daily-v1 PHASE_KERNEL watch-tells
+elebake stage phase policy add <stage> PHASE_KERNEL watch-tells
 elebake expectation add attempts-zero byte Attempts 0             # Attempts counts what the boot did not ask for
 elebake gate claim drop kernelpost attempts                        # claims are immutable: the claim is re-made on the new expectation
 elebake claim drop attempts
@@ -87,7 +87,7 @@ elebake trigger add warn-fail when_fail warn_shutdown_act
 elebake policy trigger add shutdown-watch warn-fail
 elebake policy trigger add shutdown-watch spool-fail
 elebake policy trigger add shutdown-watch mark-fail
-elebake stage phase policy add daily-v1 SYSINIT shutdown-watch
+elebake stage phase policy add <stage> SYSINIT shutdown-watch
 elebake trigger add clock-always when_always clock_note_act
 elebake policy trigger add custody-watch clock-always
 elebake expectation add tells-tellwatch byte tellwatch 1                    # the tells gate spools and marks a fallen tellwatch
@@ -105,17 +105,17 @@ elebake gate add shutdownanchor
 elebake policy add shutdown-anchor shutdownanchor
 elebake trigger add anchor-always when_always smart_anchor_act
 elebake policy trigger add shutdown-anchor anchor-always
-elebake stage phase policy add daily-v1 SHUTDOWN shutdown-anchor
+elebake stage phase policy add <stage> SHUTDOWN shutdown-anchor
 
 # --- build, install, push (the letter is stamped by push) ---
-elebake stage phase show daily-v1
-elebake stage foundation make daily-v1
-elebake stage site mk daily-v1
-elebake stage loaderconf mk daily-v1
-elebake stage make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1
-elebake stage push daily-v1 b
+elebake stage phase show <stage>
+elebake stage foundation make <stage>
+elebake stage site mk <stage>
+elebake stage loaderconf mk <stage>
+elebake stage make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elebake stage push <stage> b
 
 # Boot 1: the record is version 2 -- the chain starts once more: RecordValid
 # falls, and with it every claim that measures against the record or the
@@ -125,5 +125,5 @@ elebake stage push daily-v1 b
 # first record (a new chain). tellwatch falls too (no anchor, no record) --
 # a tell, spooled by the tells gate. Then pcr-learn. Boot 2 (after a clean
 # shutdown): everything present, the answer once; still. Then the other
-# card: clone, stamp (stage medium stamp daily-v1 a), boot -- MediumSwitch
+# card: clone, stamp (stage medium stamp <stage> a), boot -- MediumSwitch
 # tells once.

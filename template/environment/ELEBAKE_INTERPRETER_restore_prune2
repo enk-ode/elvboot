@@ -1,0 +1,2 @@
+sh
+# Interpreter for 'restore prune <dump> <base>', pinned to 'sh': it writes <base>/replay.sh, the file 'restore replay' runs. Without the pin the terminal falls to ELEBAKE_TERMINAL_INTERPRETER and only prints.

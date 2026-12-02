@@ -84,11 +84,7 @@ ___pem_dump0() {
 # @see     key import
 #@end
 __pem_import2() {
-        if true; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pem '$1' '$2'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pem '$1' '$2'"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import pem '$1' '$2'"
 }
 
 #@help ___pem_collect0

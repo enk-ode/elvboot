@@ -1,8 +1,8 @@
 # SEE ALSO
 
-uefisign(8), veriexec(8), gpg(1)
+elebake(8), gpg(1)
 
-`docs/QUICKSTART.md`, `docs/TUTORIAL.md`, `docs/ARCHITECTURE.md`
+`docs/TUTORIAL.md` (chapter 25, the report), `docs/ARCHITECTURE.md`
 in the source tree;
 <https://github.com/enk-ode/elvboot>;
 the FreeBSD sources with the platform-trust-gates series:

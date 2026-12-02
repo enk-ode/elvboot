@@ -340,34 +340,30 @@ ___stage_build_ready1() {
 }
 
 #@help __stage_prerequisites_add3
-# @command stage prerequisites add <stage> <exist|verify> <path|->
-# @summary Add one absolute bootfs path to the stage's EXIST or VERIFY prerequisites (idempotent append); '-' reads paths from stdin, one per line, each validated before anything is emitted. '-': rewrite to 'stage prerequisites add stdin <stage> <kind>', else to 'stage prerequisites add entry <stage> <kind> <path>'
+# @command stage prerequisites add <stage> <exist|verify> <path>
+# @summary Add one absolute bootfs path to the stage's EXIST or VERIFY prerequisites (idempotent append): rewrite to 'stage prerequisites add entry <stage> <kind> <path>'. Many at once: 'stage prerequisites add stdin <stage> <exist|verify>'
 # @group   stage
 # @param   exist|verify  exist: the loader claims presence; verify: verified read against the manifest (presence AND integrity)
 # @example elebake stage prerequisites add daily-v1 verify /boot/loader.conf
-# @example printf '/boot/device.hints\n' | elebake stage prerequisites add daily-v1 exist -
+# @see     stage prerequisites add stdin
 # @see     stage prerequisites drop
 # @see     stage prerequisites show
 # @see     stage require
 #@end
 __stage_prerequisites_add3() {
-        if test "$3" = -; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage prerequisites add stdin '$1' '$2'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage prerequisites add entry '$1' '$2' $(sq "$3")"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage prerequisites add entry '$1' '$2' $(sq "$3")"
 }
 
 #@help ___stage_prerequisites_add_stdin2
 # @command stage prerequisites add stdin <stage> <exist|verify>
-# @summary The paths from stdin (fd 3, bound by the top-level call), every one checked before the first is appended
+# @summary Add the absolute bootfs paths on stdin, one per line, to the stage's EXIST or VERIFY prerequisites: every path is checked before the first is appended, so a bad line refuses them all
 # @group   stage
-# @internal
+# @example printf '/boot/device.hints\n' | elebake stage prerequisites add stdin daily-v1 exist
 # @see     stage prerequisites add
 #@end
 ___stage_prerequisites_add_stdin2() {
         local line="" lines=""
-        while IFS= read -r line <&3; do
+        while IFS= read -r line; do
                 test -n "$line" || continue
                 lines="$lines$line
 "
@@ -920,7 +916,7 @@ _stage_sign_pkcs11_run1() {
                 printf '%s\n' "osslsigncode sign \\"
                 printf '%s\n' "  -pkcs11engine '${ELEBAKE_PKCS11_ENGINE:-}' \\"
         else
-                printf '%s\n' "OPENSSL_MODULES='$(dirname "${ELEBAKE_PKCS11_PROVIDER:-/usr/local/lib/ossl-modules/x}")' osslsigncode sign \\"
+                printf '%s\n' "OPENSSL_MODULES='$(dirname "$ELEBAKE_PKCS11_PROVIDER")' osslsigncode sign \\"
         fi
         printf '%s\n' "  -pkcs11module '${ELEBAKE_PKCS11_MODULE:-}' \\"
         printf '%s\n' "  -key '$uri' \\"
@@ -1927,33 +1923,29 @@ _stage_filter_prune_rm1() {
 }
 
 #@help __stage_filter_add2
-# @command stage filter add <stage> <rel|->
-# @summary Curate one destdir/boot-relative path into the boot/ list (idempotent append); '-' reads a FROZEN snapshot from stdin, one path per line -- a directory entry is a LIVING curation (new files under it travel along), the snapshot a frozen one. '-': rewrite to 'stage filter add stdin <stage>', else to 'stage filter add entry <stage> <rel>'
+# @command stage filter add <stage> <rel>
+# @summary Curate one destdir/boot-relative path into the boot/ list (idempotent append): rewrite to 'stage filter add entry <stage> <rel>' -- a directory entry is a LIVING curation (new files under it travel along), the snapshot a frozen one ('stage filter add stdin <stage>')
 # @group   stage
 # @example elebake stage filter add daily-v1 kernel
-# @example ls /my-filter | elebake stage filter add daily-v1 -
+# @see     stage filter add stdin
 # @see     stage filter drop
 # @see     stage filter list
 # @see     stage include
 #@end
 __stage_filter_add2() {
-        if test "$2" = -; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage filter add stdin '$1'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage filter add entry '$1' '$2'"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage filter add entry '$1' '$2'"
 }
 
 #@help ___stage_filter_add_stdin1
 # @command stage filter add stdin <stage>
-# @summary The frozen snapshot: every non-empty line of stdin (fd 3, bound by the top-level call) is checked first, then appended -- so a bad line refuses the whole snapshot before one entry lands
+# @summary Curate a frozen snapshot into the boot/ list: every non-empty line of stdin is a destdir/boot-relative path, all are checked first, then appended -- so a bad line refuses the whole snapshot before one entry lands
 # @group   stage
-# @internal
+# @example ls /my-filter | elebake stage filter add stdin daily-v1
 # @see     stage filter add
 #@end
 ___stage_filter_add_stdin1() {
         local line="" lines=""
-        while IFS= read -r line <&3; do
+        while IFS= read -r line; do
                 test -n "$line" || continue
                 lines="$lines$line
 "
@@ -2857,7 +2849,7 @@ _stage_adopt_take2() {
 # @see     stage tree snapshot
 #@end
 _stage_tree_prune2() {
-        local ds="" keep="${ELEBAKE_SNAPSHOT_KEEP:-3}"
+        local ds="" keep="$ELEBAKE_SNAPSHOT_KEEP"
         ds=$(head -n1 "$ELEBAKE_BASE/stage/$1/media/$2/dataset" 2>/dev/null)
         emit_note "elebake stage tree prune '$1' medium '$2' (keep $keep elebake-* snapshots of $ds)"
         printf '%s\n' "zfs list -H -t snapshot -o name -s creation '$ds' 2>/dev/null | grep '@elebake-' | awk -v keep='$keep' '{ a[NR] = \$0 } END { for (i = 1; i <= NR - keep; i++) print a[i] }' | while read -r s; do zfs destroy \"\$s\" || printf '# Warning: cannot destroy %s\\n' \"\$s\" >&2; done; :"
@@ -3384,8 +3376,8 @@ _stage_deploy_write2() {
 # @see     stage push
 #@end
 _stage_freeze_check1() {
-        local f; f=$(sq "${ELEBAKE_STATE_DB:-/var/db/elvboot}/freeze")
-        printf 'if test -s %s; then printf %s >&2; exit 1; fi\n' "$f" "$(sq "# Error: a freeze mark stands under ${ELEBAKE_STATE_DB:-/var/db/elvboot} (elvboot freeze $1 shows the findings, elvboot freeze ack $1 acknowledges)\n")"
+        local f; f=$(sq "$ELEBAKE_STATE_DB/freeze")
+        printf 'if test -s %s; then printf %s >&2; exit 1; fi\n' "$f" "$(sq "# Error: a freeze mark stands under $ELEBAKE_STATE_DB (elvboot freeze $1 shows the findings, elvboot freeze ack $1 acknowledges)\n")"
 }
 
 #@help ___stage_push2
@@ -3645,11 +3637,7 @@ __stage_marker_write2() {
 # @see     stage marker write
 #@end
 __stage_marker_value_restore1() {
-        if true; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' keep"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' keep"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' keep"
 }
 
 #@help __stage_marker_value_new1
@@ -3660,11 +3648,7 @@ __stage_marker_value_restore1() {
 # @see     stage marker write
 #@end
 __stage_marker_value_new1() {
-        if true; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' new"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' new"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage marker nvram '$1' new"
 }
 
 #@help __stage_marker_value2

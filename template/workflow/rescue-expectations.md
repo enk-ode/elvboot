@@ -14,17 +14,17 @@
 # expectation; an absent measurement matches no value, only skip. The conf
 # is part of the manifest: loaderconf mk, include, push -- no rebuild, no
 # PCR round.
-elebake stage kenv add daily-v1 loader.trust.recordlock.rescue.tpmkeyfile skip   # not measured on the rescue path
-elebake stage kenv add daily-v1 loader.trust.recordlock.rescue.anchorvalid skip  # the anchor is the production's
-elebake stage kenv add daily-v1 loader.trust.recordlock.rescue.counterstep skip  # the production boots in between stepped the counters
-elebake stage kenv add daily-v1 loader.trust.tellwatch.rescue.mediumswitch skip  # the rescue chain knows no last medium
-elebake stage kenv add daily-v1 loader.trust.tellwatch.rescue.firmwarebootstep skip
-elebake stage kenv add daily-v1 loader.trust.kernelpost.rescue.attempts 1         # the y at the rescue offer
-elebake stage kenv add daily-v1 loader.trust.kernelpost.rescue.promptwindow skip  # the dialog of the rescue path has its own length
-elebake stage kenv learn daily-v1 loader.trust.kernellock.rescue.softpcr loader.trust.kernellock.softpcr.sha256   # from a rescue boot: kenv of the rescue system (again after every rebuild that changes the preloads)
-elebake stage loaderconf mk daily-v1
-elebake stage include daily-v1                    # the conf into the boot tree
-elebake stage push daily-v1 b                     # push attests the manifest itself: no stage sign here -- a re-signed loader has a new digest the hooks do not know
+elebake stage kenv add <stage> loader.trust.recordlock.rescue.tpmkeyfile skip   # not measured on the rescue path
+elebake stage kenv add <stage> loader.trust.recordlock.rescue.anchorvalid skip  # the anchor is the production's
+elebake stage kenv add <stage> loader.trust.recordlock.rescue.counterstep skip  # the production boots in between stepped the counters
+elebake stage kenv add <stage> loader.trust.tellwatch.rescue.mediumswitch skip  # the rescue chain knows no last medium
+elebake stage kenv add <stage> loader.trust.tellwatch.rescue.firmwarebootstep skip
+elebake stage kenv add <stage> loader.trust.kernelpost.rescue.attempts 1         # the y at the rescue offer
+elebake stage kenv add <stage> loader.trust.kernelpost.rescue.promptwindow skip  # the dialog of the rescue path has its own length
+elebake stage kenv learn <stage> loader.trust.kernellock.rescue.softpcr loader.trust.kernellock.softpcr.sha256   # from a rescue boot: kenv of the rescue system (again after every rebuild that changes the preloads)
+elebake stage loaderconf mk <stage>
+elebake stage include <stage>                    # the conf into the boot tree
+elebake stage push <stage> b                     # push attests the manifest itself: no stage sign here -- a re-signed loader has a new digest the hooks do not know
 # Boot (rescue): the record claims of the rescue chain pass from the second
 # rescue boot on (RecordValid, ChainOnMedium, LastBootGap, StorageGap,
 # ClockOrder judge the rescue's own record, ElvRescueRecord and chain-rescue

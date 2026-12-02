@@ -1,0 +1,2 @@
+sudo sh
+# @summary Interpreter of 'stage kenv fetch' (stage kenv learn, stage baseline learn): mac_bootlock lets only root read loader.trust.* -- sudo sh reads it, cat displays the act

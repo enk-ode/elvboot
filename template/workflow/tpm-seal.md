@@ -22,28 +22,28 @@
 # owner's object after a boot answer of the coercion class).
 
 elebake ram open                                  # the RAM disk under the database (.ram)
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-reflected-v1 | base64 -d > ~/.elebake/db/.ram/secret.bin
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/zempty-tpm-v1 | base64 -d > ~/.elebake/db/.ram/zempty.bin
-gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/illyria/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-reflected-v1 | base64 -d > ~/.elebake/db/.ram/secret.bin
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/zempty-tpm-v1 | base64 -d > ~/.elebake/db/.ram/zempty.bin
+gpg --decrypt ~/.local/share/hkdf-tree/seed.gpg | hkdf-tree show --config ~/.config/hkdf-tree/inventory.yaml --entry enk-ode/<host>/tpm-hierarchy-v1 | base64 -d | hexdump -ve '1/1 "%02x"' > ~/.elebake/db/.ram/auth-hierarchy.hex
 
 elebake stage tpm hierarchy                       # ONCE, on a TPM whose owner and lockout password are empty: from then on every act below passes the file (a TPM that has the password: skip this line, keep the file)
-elebake stage require daily-v1                    # the TPM leafs with values: key.handle, keyfile.handles, keyfile.pcrs, counter.nv, duress.nv, duress.count.nv, decoy.providers, decoy.root (duress.count.sealed comes below)
-elebake stage tpm key daily-v1                    # the storage key, persistent; prints its name's digest -- the next line takes it:
-elebake stage baseline add daily-v1 LOADER_TRUST_TPM_KEY_DIGEST digest <the sha256 stage tpm key printed>   # the loader salts its sessions to this key only (drop first after a rotation)
-elebake stage tpm duress daily-v1                 # the duress passphrase (hidden, twice), the PIN_PASS index: pinCount 0, pinLimit 0xffffffff (counts, never spends)
-elebake stage tpm duress count daily-v1           # the second counter, defined and incremented once; its value -> ~/.elebake/db/.ram/count-sealed.hex
-elebake stage tpm duress count record daily-v1    # ... recorded as loader.trust.tpm.duress.count.sealed
-elebake stage tpm policy daily-v1                 # owner.policy (PCR, auth value, counter == sealed -- read through the index), duress.policy (PolicySecret, PCR); pinCount back to 0
-elebake stage tpm seal daily-v1 owner ~/.elebake/db/.ram/secret.bin     # the owner's passphrase (hidden, twice), object 1: the production root's key file
-elebake stage tpm seal daily-v1 duress ~/.elebake/db/.ram/zempty.bin    # object 2, no auth value: the decoy root's key file
-elebake stage kenv add daily-v1 loader.trust.tpm.record.nv 0x01c10e1f   # once: the record's per-boot counter (CounterStep); the loader defines nothing, this act does
-elebake stage tpm counter daily-v1                # the increment-only indices: counter.nv (object 2 opened), halt.nv (a shutdown earlboot fired), record.nv (every boot's commit); defined, then incremented once (uninitialized reads fail)
-elebake stage tpm anchor daily-v1                 # the time anchor and the shutdown index under the two states of the cap PCR (workflow time-anchor)
-elebake stage tpm probe daily-v1 owner ~/.elebake/db/.ram/secret.bin    # unseal-owner-ok
-elebake stage tpm probe daily-v1 duress ~/.elebake/db/.ram/zempty.bin   # unseal-duress-ok, then pinCount back to 0 (the probe counted)
+elebake stage require <stage>                    # the TPM leafs with values: key.handle, keyfile.handles, keyfile.pcrs, counter.nv, duress.nv, duress.count.nv, decoy.providers, decoy.root (duress.count.sealed comes below)
+elebake stage tpm key <stage>                    # the storage key, persistent; prints its name's digest -- the next line takes it:
+elebake stage baseline add <stage> LOADER_TRUST_TPM_KEY_DIGEST digest <the sha256 stage tpm key printed>   # the loader salts its sessions to this key only (drop first after a rotation)
+elebake stage tpm duress <stage>                 # the duress passphrase (hidden, twice), the PIN_PASS index: pinCount 0, pinLimit 0xffffffff (counts, never spends)
+elebake stage tpm duress count <stage>           # the second counter, defined and incremented once; its value -> ~/.elebake/db/.ram/count-sealed.hex
+elebake stage tpm duress count record <stage>    # ... recorded as loader.trust.tpm.duress.count.sealed
+elebake stage tpm policy <stage>                 # owner.policy (PCR, auth value, counter == sealed -- read through the index), duress.policy (PolicySecret, PCR); pinCount back to 0
+elebake stage tpm seal <stage> owner ~/.elebake/db/.ram/secret.bin     # the owner's passphrase (hidden, twice), object 1: the production root's key file
+elebake stage tpm seal <stage> duress ~/.elebake/db/.ram/zempty.bin    # object 2, no auth value: the decoy root's key file
+elebake stage kenv add <stage> loader.trust.tpm.record.nv 0x01c10e1f   # once: the record's per-boot counter (CounterStep); the loader defines nothing, this act does
+elebake stage tpm counter <stage>                # the increment-only indices: counter.nv (object 2 opened), halt.nv (a shutdown earlboot fired), record.nv (every boot's commit); defined, then incremented once (uninitialized reads fail)
+elebake stage tpm anchor <stage>                 # the time anchor and the shutdown index under the two states of the cap PCR (workflow time-anchor)
+elebake stage tpm probe <stage> owner ~/.elebake/db/.ram/secret.bin    # unseal-owner-ok
+elebake stage tpm probe <stage> duress ~/.elebake/db/.ram/zempty.bin   # unseal-duress-ok, then pinCount back to 0 (the probe counted)
 elebake stage tpm clean                           # the auth hashes, policies and contexts wiped
 elebake ram close
-elebake stage tpm status daily-v1                 # the persistent handles, the indices and the counters, as the TPM has them
+elebake stage tpm status <stage>                 # the persistent handles, the indices and the counters, as the TPM has them
 
 # Then the disks. The production root: slot 0 of every provider takes the
 # medium's key file and the TPM's, and no passphrase (the TPM judges the

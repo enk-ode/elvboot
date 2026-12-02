@@ -16,15 +16,15 @@
 # LOADER_TRUST_IMAGES_DIGEST here, do not drop (inventory-drop is for a
 # member that differs from boot to boot).
 
-kenv | grep -i "loader.trust.*failed="            # which claim, and the published value beside it
+sudo kenv | grep -i "loader.trust.*failed="            # which claim, and the published value beside it
 
-elebake stage baseline drop daily-v1 LOADER_TRUST_SOFTPCR_DIGEST          # immutable: drop first
-elebake stage baseline learn daily-v1 LOADER_TRUST_SOFTPCR_DIGEST loader.trust.kernellock.softpcr.sha256
-elebake stage site mk daily-v1                    # the macro into site.mk
-elebake stage make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1
-elebake stage push daily-v1 b
+elebake stage baseline drop <stage> LOADER_TRUST_SOFTPCR_DIGEST          # immutable: drop first
+elebake stage baseline learn <stage> LOADER_TRUST_SOFTPCR_DIGEST loader.trust.kernellock.softpcr.sha256
+elebake stage site mk <stage>                    # the macro into site.mk
+elebake stage make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elebake stage push <stage> b
 
 # Boot: the relearned claim passes, PcrBank falls once (new loader).
 # Continue with pcr-learn. Pairs seen so far:

@@ -7,17 +7,17 @@
 
 export ELEBAKE_ROOT=~/.elebake-restore            # an isolated root: never the production db symlink
 elebake bootstrap restore minimal                 # the empty database with the minimal profile
-elebake openpgp add archive 7CD2BCDFF6D8567A      # the signer to trust (the same key that attested the export)
+elebake openpgp add archive <keyid>      # the signer to trust (the same key that attested the export)
 elebake setenv ELEBAKE_ARCHIVE_ATTEST_KEY archive
 
 elebake ram open
-gpg --decrypt illyria/production/dump.sh.gpg > ~/.elebake/db/.ram/dump.sh          # the pair, decrypted on the RAM disk
-gpg --verify illyria/production/dump.asc ~/.elebake/db/.ram/dump.sh
-gpg --decrypt illyria/production/12.tar.gz.gpg > ~/.elebake/db/.ram/bundle.tar.gz
+gpg --decrypt <host>/production/dump.sh.gpg > ~/.elebake/db/.ram/dump.sh          # the pair, decrypted on the RAM disk
+gpg --verify <host>/production/dump.asc ~/.elebake/db/.ram/dump.sh
+gpg --decrypt <host>/production/12.tar.gz.gpg > ~/.elebake/db/.ram/bundle.tar.gz
 elebake import ~/.elebake/db/.ram/dump.sh ~/.elebake/db/.ram/bundle.tar.gz    # replays the dump, unpacks the bundle, files the receipt
 elebake ram close
 
-elebake stage require daily-v1                    # the same lines as on the source machine
+elebake stage require <stage>                    # the same lines as on the source machine
 elebake provenance list                           # the receipt: serial, signer, when
 
 # What does not travel: key material. stage trust needs the attest key's

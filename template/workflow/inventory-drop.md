@@ -7,14 +7,14 @@
 # digest is a compiled baseline, so the drop is followed by
 # baseline-relearn and a PCR round.
 
-elebake stage inventory import daily-v1           # the loader's records of the last boots into the stage
-elebake stage inventory show daily-v1 images | grep " + " | grep -v same   # the members that moved (id, digests per boot)
-elebake stage inventory drop daily-v1 images fv/5f59b483                    # one item out of the set
-elebake stage site mk daily-v1                    # the set without it
-elebake stage make daily-v1
-elebake stage earlboot mk daily-v1 && elebake stage earlboot install daily-v1
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1
-elebake stage push daily-v1 b
+elebake stage inventory import <stage>           # the loader's records of the last boots into the stage
+elebake stage inventory show <stage> images | grep " + " | grep -v same   # the members that moved (id, digests per boot)
+elebake stage inventory drop <stage> images fv/5f59b483                    # one item out of the set
+elebake stage site mk <stage>                    # the set without it
+elebake stage make <stage>
+elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elebake stage push <stage> b
 
 # Boot: the claim still fails -- against the OLD digest baseline. This
 # boot publishes the new one; continue with baseline-relearn for

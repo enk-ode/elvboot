@@ -5,7 +5,7 @@
 # Copyright (c) 2026 Dr. Johannes Brügmann
 # elebake-unit-test.sh - unit tests for the elebake commands
 #
-# Same framework as elebake-architecture-test.sh (ported from vpn-switch):
+# Same framework as elebake-architecture-test.sh:
 # every test gets its own bootstrapped sandbox database; assertions inspect
 # EMISSIONS and sandbox files only — no real devices, no NVRAM, invented
 # node names (test-interface doctrine).
@@ -139,9 +139,20 @@ unit_signed_dump() {
   run_elebake attest "$f" "$(head -1 "$TEST_DIR/.env/local/ELEBAKE_ARCHIVE_ATTEST_KEY")" > /dev/null 2>&1
 }
 
-test_summary() {
+# agents_reap - end the gpg agents of this process's test keyrings; the EXIT
+# trap runs it on every way out, a signal included, so that an aborted run
+# leaves no gpg-agent or scdaemon behind (the keyrings stay, as artifacts)
+agents_reap() {
   local gh
-  for gh in "$TEST_BASE_DIR"/gh-*; do [ -d "$gh" ] && GNUPGHOME="$gh" gpgconf --kill all 2>/dev/null; done
+  for gh in "$TEST_BASE_DIR"/gh-*; do
+    [ -d "$gh" ] || continue
+    GNUPGHOME="$gh" gpgconf --kill all 2>/dev/null || true
+  done
+}
+trap agents_reap EXIT
+trap 'exit 1' INT TERM HUP
+
+test_summary() {
   local total=$((TESTS_PASSED + TESTS_FAILED))
   echo ""
   echo "========================================"
@@ -240,19 +251,20 @@ test_pem_dump_rebases_and_extras() {
 }
 
 test_openpgp_add_variants() {
-  test_header "openpgp add: default home vs explicit gnupghome"
+  test_header "openpgp add: without gnupghome is the empty gnupghome"
   test_setup
   run_elebake openpgp add plain 0123456789ABCDEF > /dev/null
   run_elebake openpgp add homed FEDCBA9876543210 /nonexistent/gnupg > /dev/null
-  if [ ! -f "$TEST_DIR/openpgp/plain/gnupghome" ] && [ -f "$TEST_DIR/openpgp/homed/gnupghome" ]; then
-    pass "gnupghome recorded only for the 3-arg form"
+  if [ -f "$TEST_DIR/openpgp/plain/gnupghome" ] && [ -z "$(head -n1 "$TEST_DIR/openpgp/plain/gnupghome")" ] \
+     && [ "$(head -n1 "$TEST_DIR/openpgp/homed/gnupghome")" = /nonexistent/gnupg ]; then
+    pass "the form without gnupghome records the empty one (GnuPG's default)"
   else
     fail "gnupghome record shape wrong"
   fi
   local out; out=$(run_elebake openpgp dump)
-  if printf '%s\n' "$out" | grep -q "openpgp add 'plain' '0123456789ABCDEF'\$" \
+  if printf '%s\n' "$out" | grep -q "openpgp add 'plain' '0123456789ABCDEF' ''\$" \
      && printf '%s\n' "$out" | grep -q "openpgp add 'homed' 'FEDCBA9876543210' '/nonexistent/gnupg'"; then
-    pass "openpgp dump replays both arities correctly"
+    pass "openpgp dump replays the record with its gnupghome, empty or named"
   else
     fail "openpgp dump replay lines wrong: $out"
   fi
@@ -505,6 +517,30 @@ test_restore_pin_in_prologue() {
     pass "the pin acted, the setenv after the refresh was displayed, the replay succeeded"
   else
     fail "restore with a prologue pin: rc=$rc pin=$(head -1 "$pin" 2>/dev/null) rp=$(head -1 "$rp" 2>/dev/null)"
+  fi
+}
+
+test_help_environment_paths() {
+  test_header "help environment: alone the topic, with further words the command of that path"
+  test_setup
+  local out
+  out=$(run_elebake help environment)
+  if printf '%s\n' "$out" | grep -q "^Environment System and Safety-First Design"; then
+    pass "help environment alone prints the topic"
+  else
+    fail "help environment: $(printf '%s\n' "$out" | head -3)"
+  fi
+  out=$(run_elebake help environment init 2>&1)
+  if printf '%s\n' "$out" | grep -q "^elebake environment init"; then
+    pass "help environment init shows the command, not an arity error of the topic"
+  else
+    fail "help environment init: $(printf '%s\n' "$out" | head -3)"
+  fi
+  out=$(run_elebake help environment cache on 2>&1)
+  if printf '%s\n' "$out" | grep -q "^elebake environment cache on"; then
+    pass "help environment cache on shows the three-word command"
+  else
+    fail "help environment cache on: $(printf '%s\n' "$out" | head -3)"
   fi
 }
 
@@ -1664,6 +1700,36 @@ test_expectation_key() {
   else
     fail "kenv learn: $(run_elebake stage kenv learn unitk loader.trust.kernellock.pcr.expected loader.trust.unit.nothing.here)"
   fi
+  local shown; shown=$(run_elebake stage kenv learn unitk loader.trust.kernellock.pcr.learned loader.trust.unit.pcr.sha256)
+  if printf '%s\n' "$shown" | grep -q "kenv -q 'loader.trust.unit.pcr.sha256' > '.*/stage/unitk/kenv.fetched'" \
+     && printf '%s\n' "$shown" | grep -q "no value in this kenv" \
+     && [ ! -e "$TEST_DIR/stage/unitk/kenv.fetched" ]; then
+    pass "the fetch is an act of its own (pinned to sudo sh, shown here): shown and not run it leaves no scratch and nothing is learned"
+  else
+    fail "kenv learn, fetch shown: $shown"
+  fi
+  mkdir -p "$TEST_DIR/bin"
+  printf '%s\n' '#!/bin/sh' 'case "$2" in loader.trust.unit.pcr.sha256) echo aaaabbbbccccddddaaaabbbbccccddddaaaabbbbccccddddaaaabbbbccccdddd ;; *) exit 1 ;; esac' > "$TEST_DIR/bin/kenv"
+  chmod +x "$TEST_DIR/bin/kenv"
+  run_elebake setenv PATH "$TEST_DIR/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin" > /dev/null
+  run_elebake setintp stage_kenv_fetch sh > /dev/null
+  run_elebake stage kenv learn unitk loader.trust.kernellock.pcr.learned loader.trust.unit.pcr.sha256 > /dev/null 2>&1
+  run_elebake stage baseline learn unitk LOADER_TRUST_UNIT_DIGEST loader.trust.unit.pcr.sha256 > /dev/null 2>&1
+  if run_elebake stage kenv show unitk loader.trust.kernellock.pcr.learned | grep -q 'aaaabbbbccccdddd' \
+     && run_elebake stage baseline show unitk | grep -q 'LOADER_TRUST_UNIT_DIGEST.*aaaabbbbccccdddd' \
+     && [ ! -e "$TEST_DIR/stage/unitk/kenv.fetched" ]; then
+    pass "with the fetch run, kenv learn and baseline learn record the fetched value and the scratch is gone"
+  else
+    fail "learn with fetch: $(run_elebake stage kenv show unitk 2>&1 | tail -2) / $(run_elebake stage baseline show unitk 2>&1 | tail -2) / $(ls "$TEST_DIR/stage/unitk/" 2>&1 | tr '\n' ' ')"
+  fi
+  run_elebake stage kenv learn unitk loader.trust.kernellock.pcr.absent loader.trust.unit.nothing.here > /dev/null 2>&1
+  if ! run_elebake stage kenv show unitk 2>&1 | grep -q 'pcr.absent' && [ ! -s "$TEST_DIR/stage/unitk/kenv.fetched" ]; then
+    pass "a variable the kenv does not carry is learned as nothing"
+  else
+    fail "absent variable: $(run_elebake stage kenv show unitk 2>&1 | tail -3)"
+  fi
+  run_elebake setintp stage_kenv_fetch cat > /dev/null
+  run_elebake unsetenv PATH > /dev/null
   run_elebake stage kenv add unitk loader.trust.kernellock.pcr.expected 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef > /dev/null
   if run_elebake stage require unitk | grep -q "loader.trust.kernellock.pcr.expected  (claim c-pcr)  = 0123456789abcdef"; then
     pass "with the record in place require shows its value"
@@ -1982,18 +2048,18 @@ test_foundation_position() {
   run_elebake gate add g1 > /dev/null
   run_elebake gate claim add g1 ca > /dev/null
   run_elebake gate claim add g1 cc > /dev/null
-  run_elebake gate claim add g1 cb 2 > /dev/null
+  run_elebake gate claim insert g1 cb 2 > /dev/null
   if [ "$(tr '\n' ' ' < "$TEST_DIR/foundation/gates/g1/claims")" = "ca cb cc " ]; then
     pass "insert-at-position places between existing references"
   else
     fail "order wrong: $(cat "$TEST_DIR/foundation/gates/g1/claims")"
   fi
-  if run_elebake gate claim add g1 ca 1 2>&1 | grep -q "already referenced"; then
+  if run_elebake gate claim insert g1 ca 1 2>&1 | grep -q "already referenced"; then
     pass "position on an existing reference is refused (not a move)"
   else
     fail "duplicate position accepted"
   fi
-  if run_elebake claim add cd m - - e1 > /dev/null && run_elebake gate claim add g1 cd 9 2>&1 | grep -q "out of range"; then
+  if run_elebake claim add cd m - - e1 > /dev/null && run_elebake gate claim insert g1 cd 9 2>&1 | grep -q "out of range"; then
     pass "out-of-range position fails early"
   else
     fail "out-of-range accepted"
@@ -2002,7 +2068,7 @@ test_foundation_position() {
   run_elebake trigger add t2 w a > /dev/null
   run_elebake policy add p1 g1 > /dev/null
   run_elebake policy trigger add p1 t2 > /dev/null
-  run_elebake policy trigger add p1 t1 1 > /dev/null
+  run_elebake policy trigger insert p1 t1 1 > /dev/null
   if [ "$(head -1 "$TEST_DIR/foundation/policies/p1")" = "gate g1" ] \
      && [ "$(sed -n '2p' "$TEST_DIR/foundation/policies/p1")" = "trigger t1" ]; then
     pass "trigger position counts among trigger lines, the gate line stays first"
@@ -2963,9 +3029,9 @@ test_stage_prerequisites_lists() {
   else
     fail "relative path accepted"
   fi
-  printf '/boot/device.hints\n/boot/lua/loader.lua\n' | run_elebake stage prerequisites exist add unitq - > /dev/null
+  printf '/boot/device.hints\n/boot/lua/loader.lua\n' | run_elebake stage prerequisites add stdin unitq exist > /dev/null
   if [ "$(grep -c . "$TEST_DIR/.staging/$(basename "$(readlink "$TEST_DIR/stage/unitq")")/prereqs/exist" 2>/dev/null)" = "2" ]; then
-    pass "add - reads paths from stdin at generation time"
+    pass "add stdin reads paths from stdin at generation time"
   else
     fail "stdin add wrong"
   fi
@@ -3347,6 +3413,22 @@ test_stage_kenv_require_loaderconf() {
   else
     fail "loader.trust.conf wrong: $(cat "$TEST_DIR/.staging/$sid/boot/loader.trust.conf" 2>&1)"
   fi
+  if [ "$(sed -n 2p "$TEST_DIR/.staging/$sid/boot/loader.trust.conf")" = 'elvboot.kenv.mask="answer answer.first salt"' ]; then
+    pass "loader.trust.conf hands the kernel the mask (elvboot.kenv.mask from ELEBAKE_KENV_MASK), before the records"
+  else
+    fail "mask line: $(sed -n 1,3p "$TEST_DIR/.staging/$sid/boot/loader.trust.conf" 2>&1)"
+  fi
+  run_elebake setenv ELEBAKE_KENV_MASK - > /dev/null
+  run_elebake stage loaderconf mk unitcf > /dev/null
+  if ! grep -q 'elvboot.kenv.mask' "$TEST_DIR/.staging/$sid/boot/loader.trust.conf" \
+     && run_elebake stage loaderconf check unitcf | grep -q "agrees with the records" \
+     && run_elebake stage constant kenv mask | grep -qx "readonly ELV_KENV_MASK=''"; then
+    pass "the mask - is no leaf: no line in loader.trust.conf, check renders the same, the constant is empty"
+  else
+    fail "mask -: $(run_elebake stage constant kenv mask) $(sed -n 1,3p "$TEST_DIR/.staging/$sid/boot/loader.trust.conf" 2>&1)"
+  fi
+  run_elebake unsetenv ELEBAKE_KENV_MASK > /dev/null
+  run_elebake stage loaderconf mk unitcf > /dev/null
   # a policy bound in a container phase only: its action's namesake in action.c demands nothing of loader.trust.conf
   printf 'extern const struct action\tghost_act;\n' >> "$fix/action.h"
   printf 'static void\naction_ghost(const struct appraisal *a)\n{\n\tconst char *g = kenv(a, "ghost");\n}\n' >> "$fix/action.c"
@@ -4304,7 +4386,7 @@ test_workflow_family() {
   else
     fail "workflow list: $l"
   fi
-  if run_elebake workflow show pcr-learn | grep -q "stage kenv learn daily-v1 loader.trust.kernellock.pcr.expected"; then
+  if run_elebake workflow show pcr-learn | grep -q "stage kenv learn <stage> loader.trust.kernellock.pcr.expected"; then
     pass "workflow show prints the commands of the file"
   else
     fail "workflow show: $(run_elebake workflow show pcr-learn | head -3)"
@@ -4419,7 +4501,7 @@ fixture_containers() {
   mkdir -p "$fix/earlboot" "$fix/elvbootd"
   printf 'earlboot.measure earlboot/measure.sh ^%%s() not in the earlboot catalog of this checkout\nearlboot.diagnose earlboot/measure.sh ^%%s() not in the earlboot catalog of this checkout\nearlboot.when earlboot/policy.sh ^%%s() not in the earlboot catalog of this checkout\nearlboot.action earlboot/action.sh ^%%s() not in the earlboot catalog of this checkout\nelvbootd.measure elvbootd/measure.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.measure earlboot/measure.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.diagnose elvbootd/measure.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.diagnose earlboot/measure.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.when elvbootd/policy.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.action elvbootd/action.sh ^%%s() not in the elvbootd catalog of this checkout\nelvbootd.action earlboot/action.sh ^%%s() not in the elvbootd catalog of this checkout\n' >> "$fix/catalog.tbl"
   printf '#!/bin/sh\nKENV=/bin/kenv # test:kenv\nMKDIR=/bin/mkdir\nSHUTDOWN=/sbin/shutdown # test:note\nTPM2_NVINCREMENT=/usr/local/bin/tpm2_nvincrement # test:note\n' > "$fix/earlboot/tools.sh"
-  printf '#!/bin/sh\nPHASES="SYSINIT MOUNTED"\nelv_word_check() { ELV_WORD_OK=1; ELV_TAINT=0; ELV_DURESS=0; ELV_PROMPTED=0; }\nelv_prologue() { elv_word_check; }\nwhen_always() { return 0; }\nwhen_fail() { [ "$GATE_VERDICT" = fail ]; }\n' > "$fix/earlboot/policy.sh"
+  printf '#!/bin/sh\nPHASES="SYSINIT MOUNTED"\nelv_word_check() { ELV_WORD_OK=1; ELV_TAINT=0; ELV_DURESS=0; ELV_PROMPTED=0; }\nelv_prologue() { elv_word_check; }\nelv_epilogue() { local n r leaf; $KENV 2>/dev/null | while IFS="=" read -r n r; do case "$n" in loader.trust.*.*) ;; *) continue ;; esac; r=${n#loader.trust.}; r=${r#*.}; for leaf in $ELV_KENV_MASK; do [ "$r" = "$leaf" ] && $KENV -q -u "$n"; done; done; return 0; }\nwhen_always() { return 0; }\nwhen_fail() { [ "$GATE_VERDICT" = fail ]; }\n' > "$fix/earlboot/policy.sh"
   printf '#!/bin/sh\nmeasure_kenv() { $KENV -q "$1" 2>/dev/null; }\ndiagnose_kenv() { :; }\n# measure_word <gate> -- 1 iff the handover word verifies\nmeasure_word() { printf "%%s\\n" "$ELV_WORD_OK"; }\nmeasure_bootlock() { :; }\n' > "$fix/earlboot/measure.sh"
   printf '#!/bin/sh\nlog_act() { :; }\npersist_act() { $MKDIR -p "$ELV_STATE"; printf "gate=%%s verdict=%%s\\npassed=%%s\\nfailed=%%s\\n" "$1" "$GATE_VERDICT" "$PASSED" "$FAILED" > "$ELV_STATE/appraisal-$1"; }\n' > "$fix/earlboot/action.sh"
   printf '#!/bin/sh\nPHASES="STARTUP PERIODIC RESUME MEDIA SHUTDOWN"\nelv_flags_load() { :; }\nelv_prologue() { elv_flags_load; }\nwhen_always() { return 0; }\nwhen_fail() { [ "$GATE_VERDICT" = fail ]; }\n' > "$fix/elvbootd/policy.sh"
@@ -4838,7 +4920,7 @@ test_container_test_run() {
   run_elebake policy trigger add custody-watch persist-always > /dev/null
   run_elebake stage phase policy add unitrt SYSINIT custody-watch > /dev/null 2>&1
   local dump="$TEST_BASE_DIR/dump-$TESTS_RUN.kenv"
-  printf 'loader.trust.kl.x="42"\nloader.trust.bootlock.failed=""\n' > "$dump"
+  printf 'loader.trust.kl.x="42"\nloader.trust.bootlock.failed=""\nloader.trust.fish.answer="aa"\nloader.trust.fish.answer.first="bb"\nloader.trust.fish.salt="cc"\nloader.trust.fish.answers="dd"\nloader.trust.salt="ee"\n' > "$dump"
   local out sid; sid=$(basename "$(readlink "$TEST_DIR/stage/unitrt")")
   out=$(run_elebake stage earlboot test unitrt "$dump" 2>&1)
   if printf '%s\n' "$out" | grep -q "^== appraisal-custody" \
@@ -4849,6 +4931,11 @@ test_container_test_run() {
     pass "the replay measures from the dump (kenv mock), an empty publication fails, the appraisal is printed"
   else
     fail "earlboot test run: $out"
+  fi
+  if [ "$(printf '%s\n' "$out" | grep '^mock: kenv -u ' | sort | tr '\n' ' ')" = "mock: kenv -u loader.trust.fish.answer mock: kenv -u loader.trust.fish.answer.first mock: kenv -u loader.trust.fish.salt " ]; then
+    pass "after the phases the leaves of ELEBAKE_KENV_MASK leave the kenv, per gate, and no other name"
+  else
+    fail "kenv mask in the replay: $(printf '%s\n' "$out" | grep 'kenv -u' | tr '\n' ' ')"
   fi
   if [ ! -d "$TEST_DIR/.staging/$sid/hooks/earlboot.test.state" ] && [ ! -f "$TEST_DIR/.staging/$sid/hooks/earlboot.test" ]; then
     pass "the run leaves nothing behind: no test state, no test script"
@@ -4863,6 +4950,19 @@ test_container_test_run() {
   else
     fail "real script constants: $(grep -n "readonly" "$TEST_DIR/.staging/$sid/hooks/earlboot" | head -12)"
   fi
+  if grep -q "^readonly ELV_KENV_MASK='answer answer.first salt'$" "$TEST_DIR/.staging/$sid/hooks/earlboot" \
+     && [ "$(grep -n '^elv_epilogue$\|^exit 0$' "$TEST_DIR/.staging/$sid/hooks/earlboot" | tail -2 | cut -d: -f2 | tr '\n' ' ')" = "elv_epilogue exit 0 " ]; then
+    pass "the real script carries the mask as a constant and calls the epilogue last"
+  else
+    fail "mask in the real script: $(grep -n 'KENV_MASK\|^elv_epilogue' "$TEST_DIR/.staging/$sid/hooks/earlboot" | head -4)"
+  fi
+  run_elebake setenv ELEBAKE_KENV_MASK 'answer Salt' > /dev/null
+  if run_elebake stage earlboot mk unitrt 2>&1 | grep -q "ELEBAKE_KENV_MASK: words of lower-case letters"; then
+    pass "a mask that is not words of leaf characters is refused before anything is rendered"
+  else
+    fail "bad mask accepted: $(run_elebake stage earlboot mk unitrt 2>&1 | tail -2)"
+  fi
+  run_elebake unsetenv ELEBAKE_KENV_MASK > /dev/null
   rm -f "$dump"
 }
 
@@ -5177,16 +5277,16 @@ test_filter_prune_orphans_only() {
 }
 
 test_filter_stdin_and_include_source() {
-  test_header "filter add - (frozen snapshot) and include from a chosen source"
+  test_header "filter add stdin (frozen snapshot) and include from a chosen source"
   test_setup
   run_elebake stage add units > /dev/null 2>&1
   local sid; sid=$(basename "$(readlink "$TEST_DIR/stage/units")")
   mkdir -p "$TEST_BASE_DIR/binsrc-$TESTS_RUN/lua"
   printf 'K\n' > "$TEST_BASE_DIR/binsrc-$TESTS_RUN/kernel.bin"
   printf 'L\n' > "$TEST_BASE_DIR/binsrc-$TESTS_RUN/lua/loader.lua"
-  printf 'kernel.bin\nlua\n' | run_elebake stage filter add units - > /dev/null
+  printf 'kernel.bin\nlua\n' | run_elebake stage filter add stdin units > /dev/null
   if [ "$(grep -c . "$TEST_DIR/.staging/$sid/filter")" = "2" ]; then
-    pass "filter add - freezes an explicit snapshot from stdin"
+    pass "filter add stdin freezes an explicit snapshot from stdin"
   else
     fail "filter stdin wrong: $(cat "$TEST_DIR/.staging/$sid/filter" 2>&1)"
   fi
@@ -5260,6 +5360,100 @@ test_foundation_prereqs_arrays() {
 # working notes behind them: no design discussions, review packets or
 # import notes as files, no dated or attributed remarks in tracked texts.
 # Those live outside the tree; the public branch is a squash of this one.
+test_help_manual_per_tool() {
+  test_header "help manual: each harness emits its own page -- title, prose parts, commands and pins"
+  test_setup
+  local a b
+  a=$(run_elebake help manual)
+  b=$(run_elvboot help manual)
+  if printf '%s\n' "$a" | head -n1 | grep -q '^% ELEBAKE(8) elebake ' && printf '%s\n' "$b" | head -n1 | grep -q '^% ELVBOOT(8) elvboot '; then
+    pass "the title block names the tool that runs"
+  else
+    fail "titles: $(printf '%s\n' "$a" | head -n1) / $(printf '%s\n' "$b" | head -n1)"
+  fi
+  if printf '%s\n' "$b" | grep -q '^elvboot - ' && ! printf '%s\n' "$b" | grep -q '^elebake - ' \
+     && printf '%s\n' "$a" | grep -q '^elebake - ' \
+     && [ "$(printf '%s\n' "$b" | grep -c '^# ')" = "$(printf '%s\n' "$a" | grep -c '^# ')" ]; then
+    pass "the prose parts come from template/manual/<tool>/, the same parts for both"
+  else
+    fail "parts: $(printf '%s\n' "$b" | grep '^# ' | tr '\n' ' ')"
+  fi
+  if printf '%s\n' "$b" | grep -q '^\*\*report last ' && ! printf '%s\n' "$b" | grep -q '^\*\*stage add ' \
+     && printf '%s\n' "$b" | grep -q 'grouped as `elvboot help` groups it' \
+     && printf '%s\n' "$a" | grep -q '^\*\*stage add ' && ! printf '%s\n' "$a" | grep -q '^\*\*report last '; then
+    pass "COMMANDS lists the vocabulary of the tool that runs, under its name"
+  else
+    fail "commands: $(printf '%s\n' "$b" | grep '^\*\*' | head -3 | tr '\n' ' ')"
+  fi
+  if printf '%s\n' "$b" | grep -qx '\*\*ELEBAKE_INTERPRETER_report_render\*\*' && ! printf '%s\n' "$a" | grep -qx '\*\*ELEBAKE_INTERPRETER_report_render\*\*' \
+     && printf '%s\n' "$a" | grep -qx '\*\*ELEBAKE_INTERPRETER_stage_adopt\*\*' && ! printf '%s\n' "$b" | grep -qx '\*\*ELEBAKE_INTERPRETER_stage_adopt\*\*' \
+     && printf '%s\n' "$b" | grep -qx '\*\*ELEBAKE_STATE_DB\*\*'; then
+    pass "ENVIRONMENT lists the pins of the functions the tool has, and the variables both share"
+  else
+    fail "environment: $(printf '%s\n' "$b" | grep '^\*\*ELEBAKE_' | head -5 | tr '\n' ' ')"
+  fi
+  if run_elvboot help manual part nosuch 2>&1 | grep -q 'template/manual/elvboot/nosuch.md missing'; then
+    pass "a part that is not shipped is refused with the path of the tool's directory"
+  else
+    fail "missing part: $(run_elvboot help manual part nosuch 2>&1 | tail -2)"
+  fi
+}
+test_setenv_value_with_quotes() {
+  test_header "setenv: a value with quotes, a dollar and a backslash is data, and every later call still runs"
+  test_setup
+  local value out rc
+  value='a"b $HOME `id` c\\d '"'"'e'"'"' f'
+  run_elebake setenv ELEBAKE_PROBE_QUOTES "$value" > /dev/null 2>&1
+  out=$(run_elebake getenv ELEBAKE_PROBE_QUOTES 2>&1 | grep -v '^#')
+  if [ "$out" = "$value" ]; then
+    pass "getenv returns the value as it was given"
+  else
+    fail "getenv after setenv: [$out] for [$value]"
+  fi
+  out=$(run_elebake version 2>&1); rc=$?
+  if [ "$rc" = 0 ] && ! printf '%s\n' "$out" | grep -qi 'syntax error\|unterminated'; then
+    pass "the next call runs with the value in the environment"
+  else
+    fail "version with the value set (rc=$rc): $(printf '%s\n' "$out" | head -3 | tr '\n' ' ')"
+  fi
+  out=$(run_elebake printenv 2>&1 | grep '^ELEBAKE_PROBE_QUOTES=')
+  if [ "$out" = "ELEBAKE_PROBE_QUOTES=$value" ]; then
+    pass "a function sees the value unchanged (printenv)"
+  else
+    fail "printenv: [$out]"
+  fi
+}
+
+test_batch_stdin() {
+  test_header "batch without a file: the lines of stdin are the batch"
+  test_setup
+  local out rc
+  out=$(printf '%s\n' '"$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_RETENTION_DAYS_LOG 11' '# between' '"$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_RETENTION_DAYS_TRACE 12' | ELEBAKE_BASE="$TEST_DIR" "$TEST_SCRIPT" batch 2>&1) && rc=0 || rc=$?
+  if [ "$rc" = 0 ] && run_elebake getenv ELEBAKE_RETENTION_DAYS_LOG | grep -qx 11 && run_elebake getenv ELEBAKE_RETENTION_DAYS_TRACE | grep -qx 12 && printf '%s\n' "$out" | grep -qx '# between'; then
+    pass "every line of stdin ran, a comment passed through, exit 0"
+  else
+    fail "batch from stdin (rc=$rc): $out"
+  fi
+  out=$(ELEBAKE_BASE="$TEST_DIR" "$TEST_SCRIPT" batch < /dev/null 2>&1) && rc=0 || rc=$?
+  if [ "$rc" = 0 ] && [ -z "$out" ]; then
+    pass "an empty stdin is an empty batch: nothing, exit 0"
+  else
+    fail "empty stdin (rc=$rc): $out"
+  fi
+  out=$(printf '%s\n' '"$ELEBAKE_CONTEXT_SCRIPT" setenv "no name" x' '"$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_RETENTION_DAYS_LOG 13' | ELEBAKE_BASE="$TEST_DIR" "$TEST_SCRIPT" batch 2>&1) && rc=0 || rc=$?
+  if [ "$rc" != 0 ] && run_elebake getenv ELEBAKE_RETENTION_DAYS_LOG | grep -qx 11; then
+    pass "a failing line stops the batch from stdin, the exit says so"
+  else
+    fail "failing line (rc=$rc): $out"
+  fi
+  out=$(printf '%s\n' '"$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_RETENTION_DAYS_LOG 14' | run_elebake getenv ELEBAKE_RETENTION_DAYS_LOG)
+  if printf '%s\n' "$out" | grep -qx 11; then
+    pass "a command that takes no input leaves stdin alone"
+  else
+    fail "stdin reached a command that takes none: $out"
+  fi
+}
+
 test_batch_ring() {
   test_header "batch ring: the lines of a batch combinator live in the 64 slots, whoever owned the slot before"
   test_setup
@@ -5385,6 +5579,7 @@ main() {
   should_run_test test_restore_pin_in_prologue
   should_run_test test_export_twice_same_paths
   should_run_test test_help_env_cascade
+  should_run_test test_help_environment_paths
   should_run_test test_complete_candidates
   should_run_test test_error_and_log
   should_run_test test_stage_add_validation
@@ -5458,6 +5653,9 @@ main() {
   should_run_test test_filter_prune_orphans_only
   should_run_test test_repo_no_working_notes
   should_run_test test_batch_ring
+  should_run_test test_batch_stdin
+  should_run_test test_setenv_value_with_quotes
+  should_run_test test_help_manual_per_tool
 
   test_summary
 }

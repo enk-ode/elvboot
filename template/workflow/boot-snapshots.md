@@ -19,10 +19,10 @@ elebake policy trigger add runtime-watch kenv-always
 elebake policy trigger add shutdown-anchor kenv-always          # the SHUTDOWN run appends (policy from workflow time-anchor)
 elebake trigger add persist-always when_always persist_act     # when custody-watch does not already define it
 elebake policy trigger add runtime-watch persist-always        # ... and every other runtime policy whose verdict the report should carry: elebake policy show
-elebake stage elvbootd mk daily-v1 && elebake stage elvbootd install daily-v1   # no rebuild: the hooks only
-# Before the install, a replay without root: elebake stage elvbootd test daily-v1 STARTUP /tmp/ram/boot.kenv
+elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>   # no rebuild: the hooks only
+# Before the install, a replay without root: elebake stage elvbootd test <stage> STARTUP /tmp/ram/boot.kenv
 # Boot: /var/db/elvboot/boots/<stamp>-<counter>.kenv appears (sudo ls /var/db/elvboot/boots); after a shutdown it ends in '# elvbootd at=...'.
-# The report: elvboot report daily-v1 (the owner's reading); for a third
+# The report: elvboot report <stage> (the owner's reading); for a third
 # party the forensic report, signed with the stage's attest key:
-elvboot report forensic daily-v1 > ~/elvboot-report-$(date -u +%Y%m%d).md
-elvboot report sign daily-v1 ~/elvboot-report-$(date -u +%Y%m%d).md
+elvboot report forensic <stage> > ~/elvboot-report-$(date -u +%Y%m%d).md
+elvboot report sign <stage> ~/elvboot-report-$(date -u +%Y%m%d).md

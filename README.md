@@ -135,7 +135,8 @@ The family, by name:
   [interpreters][arch-int].
 - **Help that cannot erode.** `elebake help` and the manual page are
   generated from the same help blocks the architecture tests check.
-  See: the [manual page][man]; its source [`docs/elebake.8`](docs/elebake.8);
+  See: the [manual page][man]; its source [`docs/elebake.8`](docs/elebake.8),
+  and [`docs/elvboot.8`](docs/elvboot.8) for the report harness;
   [features against documentation][a-features].
 - **One process when it counts.** `elebake-binary.sh <db> <command...>`
   runs a command, or a whole dump (`batch <file>`), inside one process:
@@ -241,6 +242,12 @@ loader series, time windows after a series of settled boots.
   recorded live on real hardware, including the findings that walk
   fixed; [`docs/tutorial-replay.sh`](docs/tutorial-replay.sh) is its
   command sequence.
+- [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) — for whoever
+  changes the tool: how a command becomes a function, the three classes
+  and how to choose one, the runners, pins, traces, tests.
+- [`docs/ARSENAL.md`](docs/ARSENAL.md) — everything elvboot can
+  measure, expect, do and report, ordered by purpose; with the table
+  from a failed claim to its workflow.
 - [`docs/example-dump.sh`](docs/example-dump.sh) — what `elebake dump`
   writes: the tutorial's database as one replayable script.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the combinator
@@ -265,8 +272,9 @@ loader series, time windows after a series of settled boots.
   [features against documentation](docs/articles/features-and-docs.md),
   the map with the gaps.
 - `elebake help` — fully generated, cannot erode;
-  [`docs/elebake.8`](docs/elebake.8) is rendered from the same corpus
-  (`make man`) and published as the [manual page][man].
+  [`docs/elebake.8`](docs/elebake.8) and [`docs/elvboot.8`](docs/elvboot.8)
+  are rendered from the same corpus (`make man`) and published as the
+  [manual page][man] and [elvboot(8)][man-elvboot].
 
 Requirements: FreeBSD (base system tools; `uefisign`, `gpg` and a
 PKCS#11 stack where the respective backends are used), the patched
@@ -311,6 +319,7 @@ BSD-2-Clause — see [`LICENSE`](LICENSE). Contributions welcome, see
 [qs-build]: docs/QUICKSTART.md#3-build-sign-publish
 [qs-elsewhere]: docs/QUICKSTART.md#taking-a-database-elsewhere-and-taking-it-away
 [man]: https://enk-ode.github.io/elvboot/
+[man-elvboot]: https://enk-ode.github.io/elvboot/elvboot.html
 [a-question]: docs/articles/the-question.md
 [a-decoy]: docs/articles/the-decoy-root.md
 [a-rescue]: docs/articles/the-rescue-boot.md

@@ -6,9 +6,9 @@
 # is never read. So every tunable goes here, whether or not it has to do
 # with the boot itself. loader.trust.* values are the other workflow
 # (kenv-change: stage kenv add, stage loaderconf mk).
-elebake stage edit daily-v1 loader.conf           # the pinned editor; one line, quoted: hw.dmar.enable="1"
-elebake stage include daily-v1                    # the file back into the tree, the manifest signed again
-elebake stage push daily-v1 b                     # loader.conf rides on the medium under PrereqsVerify
+elebake stage edit <stage> loader.conf           # the pinned editor; one line, quoted: hw.dmar.enable="1"
+elebake stage include <stage>                    # the file back into the tree, the manifest signed again
+elebake stage push <stage> b                     # loader.conf rides on the medium under PrereqsVerify
 # Boot: silent. PrereqsVerify checks loader.conf against the new manifest;
 # KenvGuard hashes ten fixed keys only (vfs.root.mountfrom, init_path,
 # module_path, kernel, kernelname, loader_conf_files, ...): a line outside

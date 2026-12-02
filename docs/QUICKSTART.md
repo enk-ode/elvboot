@@ -69,7 +69,7 @@ yours):
 ```
 
 Reboot from the medium; the loader's gates report into
-`kenv | grep loader.trust` — an empty `...bootlock.failed` is the goal.
+`sudo kenv | grep loader.trust` — an empty `...bootlock.failed` is the goal.
 
 ## 4. Everyday
 

@@ -1060,10 +1060,11 @@ _gate_erase1() {
 }
 
 #@help ___gate_claim_add2
-# @command gate claim add <gate> <claim> [<position>]
-# @summary Append a claim reference to a gate (order = evaluation order): the gate and the claim exist (the reference never dangles), then the claim is appended -- a claim already listed is a no-op; the 3-arg form inserts at a 1-based position instead
+# @command gate claim add <gate> <claim>
+# @summary Append a claim reference to a gate (order = evaluation order): the gate and the claim exist (the reference never dangles), then the claim is appended -- a claim already listed is a no-op; 'gate claim insert' places it at a position instead
 # @group   foundation
 # @example elebake gate claim add fish_0 fish-0-matched
+# @see     gate claim insert
 # @see     gate claim drop
 # @see     claim add
 #@end
@@ -1073,13 +1074,19 @@ ___gate_claim_add2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim write '$1' '$2'"
 }
 
-#@help ___gate_claim_add3
-# @internal 3-arg sibling of 'gate claim add': insert at a 1-based position (a claim already listed is refused -- position is placement, not a move: drop first)
+#@help ___gate_claim_insert3
+# @command gate claim insert <gate> <claim> <position>
+# @summary Insert a claim reference into a gate at a 1-based position (order = evaluation order): the gate and the claim exist, then 'gate claim insert check' -- a claim already listed is refused (position is placement, not a move: drop first), a position beyond the end plus one is refused
+# @group   foundation
+# @param   position  1-based line among the gate's claims; lines+1 appends
+# @example elebake gate claim insert fish_0 fish-0-matched 1
+# @see     gate claim add
+# @see     gate claim drop
 #@end
-___gate_claim_add3() {
+___gate_claim_insert3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate exists '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim exists '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim insert '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim insert check '$1' '$2' '$3'"
 }
 
 #@help __gate_claim_write2
@@ -1109,16 +1116,16 @@ _gate_claim_append2() {
         emit_note "gate '$1': claim '$2' appended"
 }
 
-#@help __gate_claim_insert3
-# @command gate claim insert <gate> <claim> <position>
+#@help __gate_claim_insert_check3
+# @command gate claim insert check <gate> <claim> <position>
 # @summary The claim is listed already: an error line (drop first), else 'gate claim place'
 # @group   foundation
 # @internal
-# @see     gate claim add
+# @see     gate claim insert
 #@end
-__gate_claim_insert3() {
+__gate_claim_insert_check3() {
         if grep -qxF "$2" "$ELEBAKE_BASE/foundation/gates/$1/claims" 2>/dev/null; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim add: $2 already referenced by $1 (position is placement, not a move; drop first)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim insert: $2 already referenced by $1 (position is placement, not a move; drop first)'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim place '$1' '$2' '$3'"
         fi
@@ -1129,14 +1136,14 @@ __gate_claim_insert3() {
 # @summary The position is within 1..lines+1: 'gate claim splice', else an error line
 # @group   foundation
 # @internal
-# @see     gate claim add
+# @see     gate claim insert
 #@end
 __gate_claim_place3() {
         local n; n=$(grep -c "" "$ELEBAKE_BASE/foundation/gates/$1/claims" 2>/dev/null)
         if line_pos_ok "$3" "${n:-0}"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim splice '$1' '$2' '$3'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim add: position $3 out of range (1..$((n + 1)))'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim insert: position $3 out of range (1..$((n + 1)))'"
         fi
 }
 
@@ -1145,7 +1152,7 @@ __gate_claim_place3() {
 # @summary Act terminal: insert the claim at the position of foundation/gates/<gate>/claims
 # @group   foundation
 # @internal
-# @see     gate claim add
+# @see     gate claim insert
 #@end
 _gate_claim_splice3() {
         line_insert_emit "$ELEBAKE_BASE/foundation/gates/$1/claims" "$3" "$2"
@@ -1396,10 +1403,11 @@ _policy_erase1() {
 }
 
 #@help ___policy_trigger_add2
-# @command policy trigger add <policy> <trigger> [<position>]
-# @summary Append a trigger (FIRE) reference to a policy: the policy and the trigger exist (the reference never dangles), then the trigger line is appended -- a trigger already listed is a no-op; the 3-arg form inserts at a 1-based position among the trigger lines instead
+# @command policy trigger add <policy> <trigger>
+# @summary Append a trigger (FIRE) reference to a policy: the policy and the trigger exist (the reference never dangles), then the trigger line is appended -- a trigger already listed is a no-op; 'policy trigger insert' places it among the trigger lines instead
 # @group   foundation
 # @example elebake policy trigger add fish-0 react-halt
+# @see     policy trigger insert
 # @see     policy trigger drop
 # @see     trigger add
 #@end
@@ -1409,13 +1417,19 @@ ___policy_trigger_add2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger write '$1' '$2'"
 }
 
-#@help ___policy_trigger_add3
-# @internal 3-arg sibling of 'policy trigger add': insert at a 1-based position among the trigger lines (the gate line stays first; a trigger already listed is refused -- drop first)
+#@help ___policy_trigger_insert3
+# @command policy trigger insert <policy> <trigger> <position>
+# @summary Insert a trigger (FIRE) reference into a policy at a 1-based position among the trigger lines (the gate line stays first): the policy and the trigger exist, then 'policy trigger insert check' -- a trigger already listed is refused (position is placement, not a move: drop first), a position beyond the end plus one is refused
+# @group   foundation
+# @param   position  1-based line among the policy's trigger lines; triggers+1 appends
+# @example elebake policy trigger insert fish-0 react-halt 1
+# @see     policy trigger add
+# @see     policy trigger drop
 #@end
-___policy_trigger_add3() {
+___policy_trigger_insert3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy exists '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" trigger exists '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger insert '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger insert check '$1' '$2' '$3'"
 }
 
 #@help __policy_trigger_write2
@@ -1445,16 +1459,16 @@ _policy_trigger_append2() {
         emit_note "policy '$1': trigger '$2' appended"
 }
 
-#@help __policy_trigger_insert3
-# @command policy trigger insert <policy> <trigger> <position>
+#@help __policy_trigger_insert_check3
+# @command policy trigger insert check <policy> <trigger> <position>
 # @summary The trigger is listed already: an error line (drop first), else 'policy trigger place'
 # @group   foundation
 # @internal
-# @see     policy trigger add
+# @see     policy trigger insert
 #@end
-__policy_trigger_insert3() {
+__policy_trigger_insert_check3() {
         if grep -qxF "trigger $2" "$ELEBAKE_BASE/foundation/policies/$1" 2>/dev/null; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'policy trigger add: $2 already in $1 (position is placement, not a move; drop first)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'policy trigger insert: $2 already in $1 (position is placement, not a move; drop first)'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger place '$1' '$2' '$3'"
         fi
@@ -1465,14 +1479,14 @@ __policy_trigger_insert3() {
 # @summary The position is within 1..triggers+1: 'policy trigger splice', else an error line
 # @group   foundation
 # @internal
-# @see     policy trigger add
+# @see     policy trigger insert
 #@end
 __policy_trigger_place3() {
         local n; n=$(grep -c "^trigger " "$ELEBAKE_BASE/foundation/policies/$1" 2>/dev/null)
         if line_pos_ok "$3" "${n:-0}"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger splice '$1' '$2' '$3'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'policy trigger add: position $3 out of range (1..$((n + 1)))'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'policy trigger insert: position $3 out of range (1..$((n + 1)))'"
         fi
 }
 
@@ -1481,7 +1495,7 @@ __policy_trigger_place3() {
 # @summary Act terminal: insert 'trigger <trigger>' at trigger position <position> (file line position+1, the gate line stays first)
 # @group   foundation
 # @internal
-# @see     policy trigger add
+# @see     policy trigger insert
 #@end
 _policy_trigger_splice3() {
         line_insert_emit "$ELEBAKE_BASE/foundation/policies/$1" "$(($3 + 1))" "trigger $2"

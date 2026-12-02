@@ -19,6 +19,10 @@ _elvboot_complete() {
     local line
     local -a words=("${COMP_WORDS[@]:1:COMP_CWORD}")
     COMPREPLY=()
+    # the word after a redirection is a path of the shell, not an argument of the command
+    case ${COMP_WORDS[COMP_CWORD-1]} in
+        *'>'|*'<'|'>&'|'>|') compopt -o default 2>/dev/null; return ;;
+    esac
     while IFS= read -r line; do
         case $line in
             @files)   compopt -o default 2>/dev/null ;;

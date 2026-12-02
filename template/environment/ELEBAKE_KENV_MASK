@@ -1,0 +1,3 @@
+answer answer.first salt
+# @summary The leaves of loader.trust.<gate> that leave the kenv once earlboot has read them: rendered into earlboot as ELV_KENV_MASK (elv_epilogue unsets them after the phases) and into loader.trust.conf as elvboot.kenv.mask (mac_bootlock lets root unset exactly these). Words with one space between; - for none (an empty value falls back to this default). Set, then stage loaderconf mk and stage earlboot mk
+# @see ELEBAKE_STATE_DB

@@ -15,22 +15,20 @@
 # error line) in front of one act terminal; the record holds public
 # material and references only.
 
-#@help ___openpgp_add2
-# @internal arity-2 sibling of 'openpgp add' (openpgp add <name> <keyid>): Register a GnuPG attest key of the default keyring: the name is a record name, the keyid is hex; then 'openpgp record'
+#@help __openpgp_add2
+# @internal arity-2 sibling of 'openpgp add' (openpgp add <name> <keyid>): the keyring is GnuPG's default -- 'openpgp add <name> <keyid> ""', the empty gnupghome
 #@end
-___openpgp_add2() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key name valid '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp keyid valid '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp record '$1' '$2'"
+__openpgp_add2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$1' '$2' ''"
 }
 
 #@help ___openpgp_add3
 # @command openpgp add <name> <keyid> [<gnupghome>]
-# @summary Register a GnuPG attest key; gnupghome for a keyring living elsewhere: the name is a record name, the keyid is hex; then 'openpgp record'
+# @summary Register a GnuPG attest key: the name is a record name, the keyid is hex; then 'openpgp record'. The gnupghome names a keyring living elsewhere; without it the record carries the empty gnupghome, GnuPG's default -- the keyring of whoever runs the step (root signs a report, you verify a dump)
 # @group   keys
 # @param   name       record name (referenced by stage attest key)
 # @param   keyid      long key id (16 hex digits) or fingerprint
-# @param   gnupghome  GnuPG home holding the key (e.g. /root/secureboot/manifest/.gnupg)
+# @param   gnupghome  GnuPG home holding the key (e.g. /root/secureboot/manifest/.gnupg); empty or left out: GnuPG's default
 # @example elebake openpgp add attest-v1 0123456789ABCDEF /root/secureboot/manifest/.gnupg
 # @see     stage attest key
 # @see     openpgp prerequisites
@@ -56,20 +54,9 @@ __openpgp_keyid_valid1() {
         fi
 }
 
-#@help _openpgp_record2
-# @internal arity-2 sibling of 'openpgp record' (openpgp record <name> <keyid>): Act terminal: write openpgp/<name>/keyid (0700/0600) and say so
-#@end
-_openpgp_record2() {
-        printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/openpgp/$1'"
-        printf '%s\n' "$MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/openpgp/$1'"
-        printf '%s\n' "echo '$2' > '$ELEBAKE_BASE/openpgp/$1/keyid'"
-        printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/openpgp/$1/keyid'"
-        printf '%s\n' "printf '# Registered openpgp key %s\\n' '$1' >&2"
-}
-
 #@help _openpgp_record3
 # @command openpgp record <name> <keyid> <gnupghome>
-# @summary Act terminal: write openpgp/<name>/keyid and gnupghome (0700/0600) and say so
+# @summary Act terminal: write openpgp/<name>/keyid and gnupghome (0700/0600; an empty gnupghome is GnuPG's default) and say so
 # @group   keys
 # @internal
 # @see     openpgp add
@@ -80,7 +67,7 @@ _openpgp_record3() {
         printf '%s\n' "echo '$2' > '$ELEBAKE_BASE/openpgp/$1/keyid'"
         printf '%s\n' "echo '$3' > '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/openpgp/$1/keyid' '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
-        printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '$3' >&2"
+        printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '${3:-default}' >&2"
 }
 
 #@help _openpgp_prerequisites0
@@ -98,7 +85,7 @@ _openpgp_prerequisites0() {
 
 #@help ___openpgp_dump0
 # @command openpgp dump
-# @summary Emit the openpgp portion of a database dump: one 'openpgp add' replay line per registered key, in the arity of the record (cat-pinned: dump TEXT, replayed by 'restore'), plus one 'openpgp import' per extra file; none is a comment line
+# @summary Emit the openpgp portion of a database dump: one 'openpgp add <name> <keyid> <gnupghome>' replay line per registered key (the empty gnupghome is GnuPG's default; cat-pinned: dump TEXT, replayed by 'restore'), plus one 'openpgp import' per extra file; none is a comment line
 # @group   keys
 # @see     dump
 #@end
@@ -107,11 +94,7 @@ ___openpgp_dump0() {
         for rec in "$ELEBAKE_BASE"/openpgp/*/; do
                 test -d "$rec" || continue
                 n=$((n + 1))
-                if test -f "$rec/gnupghome"; then
-                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$(basename "$rec")' '$(head -n1 "$rec/keyid" 2>/dev/null)' $(rebase_db_path "$(head -n1 "$rec/gnupghome")")"
-                else
-                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$(basename "$rec")' '$(head -n1 "$rec/keyid" 2>/dev/null)'"
-                fi
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$(basename "$rec")' '$(head -n1 "$rec/keyid" 2>/dev/null)' $(rebase_db_path "$(head -n1 "$rec/gnupghome" 2>/dev/null)")"
                 backend_dump_extra_lines openpgp "$(basename "$rec")" keyid gnupghome
         done
         test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to dump'"
@@ -125,11 +108,7 @@ ___openpgp_dump0() {
 # @see     key import
 #@end
 __openpgp_import2() {
-        if true; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import openpgp '$1' '$2'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import openpgp '$1' '$2'"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" key import openpgp '$1' '$2'"
 }
 
 #@help ___openpgp_collect0
