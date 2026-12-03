@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of 'stage rescue card zero' and of 'stage rescue card init': geli attach and dd on the provider need root.

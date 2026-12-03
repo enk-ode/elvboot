@@ -709,7 +709,7 @@ ___stage_rescue_config_mirror1() {
 
 #@help _stage_rescue_config_copy1
 # @command stage rescue config copy <stage>
-# @summary Act terminal (root): per listed path a copy under the rescue root -- a directory (as seen here, at generation) has its CONTENT copied into the same directory there (made if missing: a directory the packages already placed, /etc/ssh say, keeps its name instead of gaining a nested copy), a file is copied beside its parent (made if missing); cp -a keeps owner, mode and time; a path absent on this machine is reported and skipped
+# @summary Act terminal (root): per listed path a copy under the rescue root -- a directory (as seen here, at generation) has its CONTENT copied into the same directory there (made if missing: a directory the packages already placed, /etc/ssh say, keeps its name instead of gaining a nested copy), a file is copied beside its parent (made if missing); cp -a keeps owner, mode and time, and the file flags it brings along are taken off again (schg, sappnd: the rescue runs at securelevel -1 and is rebuilt in place, a flagged copy refuses the next build), before the copy from what an earlier build left and after it; a path absent on this machine is reported and skipped
 # @group   provisioning
 # @internal
 # @see     stage rescue config mirror
@@ -719,9 +719,9 @@ _stage_rescue_config_copy1() {
         emit_note "stage rescue config mirror '$1': $(grep -c . "$ELEBAKE_BASE/stage/$1/rescue/config" 2>/dev/null) paths into $alt"
         grep . "$ELEBAKE_BASE/stage/$1/rescue/config" 2>/dev/null | while read -r p; do
                 if test -d "$p"; then
-                        printf '%s\n' "if [ -d '$p' ]; then mkdir -p '$alt$p' && cp -a '$p/.' '$alt$p' || exit 1; else printf '# rescue config: absent on this machine, skipped: %s\\n' '$p' >&2; fi"
+                        printf '%s\n' "if [ -d '$p' ]; then mkdir -p '$alt$p' && chflags -R noschg,nosappnd '$alt$p' && cp -a '$p/.' '$alt$p' && chflags -R noschg,nosappnd '$alt$p' || exit 1; else printf '# rescue config: absent on this machine, skipped: %s\\n' '$p' >&2; fi"
                 else
-                        printf '%s\n' "if [ -e '$p' ]; then mkdir -p \"\$(dirname '$alt$p')\" && cp -a '$p' '$alt$p' || exit 1; else printf '# rescue config: absent on this machine, skipped: %s\\n' '$p' >&2; fi"
+                        printf '%s\n' "if [ -e '$p' ]; then mkdir -p \"\$(dirname '$alt$p')\" && { [ ! -e '$alt$p' ] || chflags noschg,nosappnd '$alt$p'; } && cp -a '$p' '$alt$p' && chflags noschg,nosappnd '$alt$p' || exit 1; else printf '# rescue config: absent on this machine, skipped: %s\\n' '$p' >&2; fi"
                 fi
         done
 }
@@ -859,7 +859,7 @@ __stage_rescue_passphrase_present0() {
 
 #@help ___stage_rescue_card_init2
 # @command stage rescue card init <stage> <medium>
-# @summary Prepare a medium's rescue partition, once: GELI (AES-XTS 256, HMAC/SHA256, BOOT, NODELETE, slot 0 = the rescue passphrase together with the key file, its own master key), every sector written (HMAC needs it), the pool created on it with ROOT below, exported again: the stage exists, the medium is inserted, the partition, the pool and the key file are recorded, the passphrase file is there; then 'stage rescue card geli' and 'stage rescue card pool'
+# @summary Prepare a medium's rescue partition, once: GELI (AES-XTS 256, HMAC/SHA256, BOOT, NODELETE, slot 0 = the rescue passphrase together with the key file, its own master key), every sector written (HMAC needs it), the pool created on it with ROOT below, exported again: the stage exists, the medium is inserted, the partition, the pool and the key file are recorded, the passphrase file is there; then 'stage rescue card geli', 'stage rescue card zero write' (the last megabyte dd leaves open) and 'stage rescue card pool'
 # @group   deploy
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk the passphrase file lives on (default .ram under the database)
 # @example elebake stage rescue card init daily-v1 b
@@ -875,12 +875,13 @@ ___stage_rescue_card_init2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' keyfile"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue passphrase present"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card geli '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card zero write '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card pool '$1' '$2'"
 }
 
 #@help _stage_rescue_card_geli2
 # @command stage rescue card geli <stage> <medium>
-# @summary Act terminal (root): geli init of the medium's rescue partition (-e AES-XTS -l 256 -a HMAC/SHA256 -s 4096 -b -T, PBKDF2 iterations as zroot, the passphrase from the file AND the recorded key file), attach, dd of zeros over the whole provider (ENOSPC ends it), the provider left attached for the pool
+# @summary Act terminal (root): geli init of the medium's rescue partition (-e AES-XTS -l 256 -a HMAC/SHA256 -s 4096 -b -T, PBKDF2 iterations as zroot, the passphrase from the file AND the recorded key file), attach, dd of zeros over the provider in megabytes (ENOSPC ends it; the megabyte the provider does not fill stays for 'stage rescue card zero write'), the provider left attached for the pool
 # @group   deploy
 # @internal
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk the passphrase file lives on (default .ram under the database)
@@ -912,6 +913,60 @@ _stage_rescue_card_pool2() {
         printf '%s\n' "zpool create -o altroot='$alt' -o ashift=12 -o autotrim=off -O mountpoint=none -O canmount=off -O compression=lz4 -O atime=off '$pool' '/dev/$part.eli' || exit 1"
         printf '%s\n' "zfs create -o mountpoint=none -o canmount=off '$pool/ROOT' || exit 1"
         printf '%s\n' "zpool export '$pool' && geli detach '/dev/$part' || exit 1"
+}
+
+#@help ___stage_rescue_card_zero2
+# @command stage rescue card zero <stage> <medium>
+# @summary Give every sector of the medium's rescue partition its HMAC: a sector never written since geli init or since a resize (workflow card-grow) fails the authentication, the kernel logs 'Failed to authenticate' at every taste, and a sector changed by someone else answers the same way -- written with zeros, the unwritten ones are gone and only a changed one is left to fail. A sector that authenticates is read and never written: no data is touched. The stage exists, the medium is inserted, the partition, the pool and the key file are recorded, the passphrase file is there; then 'stage rescue card zero write', then 'stage rescue card detach'. The card changed: the witnesses anew (stage witness measure)
+# @group   deploy
+# @env     ELEBAKE_TPM_WORKDIR  the RAM disk the passphrase file lives on (default .ram under the database)
+# @example elebake stage rescue card zero daily-v1 b
+# @see     stage rescue card init
+# @see     stage witness measure
+#@end
+___stage_rescue_card_zero2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage medium present '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' 'cards/$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' pool"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' keyfile"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue passphrase present"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card zero write '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card detach '$1' '$2'"
+}
+
+#@help _stage_rescue_card_zero_write2
+# @command stage rescue card zero write <stage> <medium>
+# @summary Act terminal (root): the recorded pool is not imported (a pool that writes its labels races the fill: an error line); geli attach with the passphrase file and the key file unless the provider is attached; the provider read megabyte by megabyte (its sector size and its size from diskinfo), a megabyte that fails read sector by sector, every sector that fails written with zeros and read again (a sector that fails after the write is an error); the count of written sectors on stderr. The provider stays attached
+# @group   deploy
+# @internal
+# @env     ELEBAKE_TPM_WORKDIR  the RAM disk the passphrase file lives on (default .ram under the database)
+# @see     stage rescue card zero
+#@end
+_stage_rescue_card_zero_write2() {
+        local part="" pool="" key="" d="$(ram_dir)"
+        part=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/cards/$2" 2>/dev/null)
+        pool=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/pool" 2>/dev/null)
+        key="$ELEBAKE_BASE/stage/$1/boot$(sed -n 's|^/boot||p' "$ELEBAKE_BASE/stage/$1/rescue/keyfile" 2>/dev/null)"	# the loader's path, in the stage's boot tree
+        emit_note "stage rescue card zero '$1' medium '$2': every sector of /dev/$part.eli read, the ones without a valid HMAC written with zeros (minutes; the kernel logs each of them once more while they are found)"
+        printf '%s\n' "! zpool list -H -o name '$pool' >/dev/null 2>&1 || { printf '# Error: pool %s is imported (stage rescue card close <stage> <medium> first: a pool that writes its labels races the fill)\\n' '$pool' >&2; exit 1; }"
+        printf '%s\n' "geli status '$part.eli' >/dev/null 2>&1 || geli attach -j '$d/auth-rescue.txt' -k '$key' '/dev/$part' || exit 1"
+        printf '%s\n' "set -- \$(diskinfo '/dev/$part.eli'); size=\"\$2\"; sectors=\"\$4\"; test \"\${size:-0}\" -gt 0 && test \"\${sectors:-0}\" -gt 0 && test \$((1048576 % size)) -eq 0 || { printf '# Error: diskinfo of %s names no sector size that divides a megabyte and no sector count\\n' '/dev/$part.eli' >&2; exit 1; }"
+        printf '%s\n' "per=\$((1048576 / size)); megabyte=0; written=0"
+        printf '%s\n' "while [ \$((megabyte * per)) -lt \"\$sectors\" ]; do"
+        printf '%s\n' "  if ! dd if='/dev/$part.eli' of=/dev/null bs=1048576 skip=\"\$megabyte\" count=1 2>/dev/null; then"
+        printf '%s\n' "    sector=\$((megabyte * per)); end=\$((sector + per)); test \"\$end\" -le \"\$sectors\" || end=\"\$sectors\""
+        printf '%s\n' "    while [ \"\$sector\" -lt \"\$end\" ]; do"
+        printf '%s\n' "      if ! dd if='/dev/$part.eli' of=/dev/null bs=\"\$size\" skip=\"\$sector\" count=1 2>/dev/null; then"
+        printf '%s\n' "        dd if=/dev/zero of='/dev/$part.eli' bs=\"\$size\" seek=\"\$sector\" count=1 2>/dev/null && dd if='/dev/$part.eli' of=/dev/null bs=\"\$size\" skip=\"\$sector\" count=1 2>/dev/null || { printf '# Error: sector %s of %s does not authenticate after the write\\n' \"\$sector\" '/dev/$part.eli' >&2; exit 1; }"
+        printf '%s\n' "        written=\$((written + 1))"
+        printf '%s\n' "      fi"
+        printf '%s\n' "      sector=\$((sector + 1))"
+        printf '%s\n' "    done"
+        printf '%s\n' "  fi"
+        printf '%s\n' "  megabyte=\$((megabyte + 1))"
+        printf '%s\n' "done"
+        printf '%s\n' "printf '# rescue card zero: %s of %s sectors of %s had no valid HMAC and carry zeros now\\n' \"\$written\" \"\$sectors\" '/dev/$part.eli' >&2"
 }
 
 #@help ___stage_rescue_card_open2

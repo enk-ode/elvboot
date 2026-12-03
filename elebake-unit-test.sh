@@ -3825,7 +3825,7 @@ test_stage_rescue_family() {
   fi
   local f
   for f in dataset_create dataset_mount dataset_umount config_copy snapshot_take card_geli card_pool card_setkey \
-           card_attach card_detach send_whole send_increment card_bootfs card_check status_show passphrase_read \
+           card_attach card_detach card_zero_write send_whole send_increment card_bootfs card_check status_show passphrase_read \
            package_create repo_index package_pkg tool_build user_write local_file import_export import_place import_replay; do
     run_elebake setintp "stage_rescue_$f" cat > /dev/null
   done
@@ -3951,8 +3951,9 @@ test_stage_rescue_family() {
     fail "patch drop: $(ls "$TEST_DIR/stage/unitr/rescue/patches" 2>&1)"
   fi
   r=$(run_elebake stage rescue config copy unitr)
-  if printf '%s\n' "$r" | grep -q "cp -a '/etc/wpa_supplicant.conf'" && printf '%s\n' "$r" | grep -q "absent on this machine"; then
-    pass "config copy renders cp -a per path and reports an absent one"
+  if printf '%s\n' "$r" | grep -q "cp -a '/etc/wpa_supplicant.conf'" && printf '%s\n' "$r" | grep -q "absent on this machine" \
+     && test "$(printf '%s\n' "$r" | grep -c "cp -a ")" = "$(printf '%s\n' "$r" | grep -c "cp -a .* && chflags \(-R \)\{0,1\}noschg,nosappnd '$TEST_BASE_DIR/mnt/unitr-rescue/")"; then
+    pass "config copy renders cp -a per path, takes the file flags off every copy and reports an absent one"
   else
     fail "config copy: $r"
   fi
@@ -3963,6 +3964,27 @@ test_stage_rescue_family() {
     pass "card geli renders init and attach with the passphrase file AND the key file, and the zeros over the provider"
   else
     fail "card geli: $r"
+  fi
+  r=$(run_elebake stage rescue card zero write unitr b)
+  if printf '%s\n' "$r" | grep -q "! zpool list -H -o name 'zcard'" \
+     && printf '%s\n' "$r" | grep -q "geli status 'da1p3.eli' >/dev/null 2>&1 || geli attach -j '.*auth-rescue.txt' -k '.*/stage/unitr/boot/keys/zroot.key' '/dev/da1p3'" \
+     && printf '%s\n' "$r" | grep -q "dd if='/dev/da1p3.eli' of=/dev/null bs=1048576 skip=" \
+     && printf '%s\n' "$r" | grep -q "dd if=/dev/zero of='/dev/da1p3.eli' bs=\"\$size\" seek=\"\$sector\" count=1" \
+     && ! printf '%s\n' "$r" | grep "if=/dev/zero" | grep -qv "seek=\"\$sector\" count=1"; then
+    pass "card zero write refuses an imported pool, reads the provider and writes zeros to single failed sectors only"
+  else
+    fail "card zero write: $r"
+  fi
+  run_elebake setintp stage_rescue_card_init cat > /dev/null
+  run_elebake setintp stage_rescue_card_zero cat > /dev/null
+  r=$(run_elebake stage rescue card init unitr b 2>&1; echo ----; run_elebake stage rescue card zero unitr b 2>&1)
+  run_elebake unsetintp stage_rescue_card_init > /dev/null
+  run_elebake unsetintp stage_rescue_card_zero > /dev/null
+  if printf '%s\n' "$r" | sed -n '1,/^----$/p' | grep -A1 "stage rescue card geli" | grep -q "stage rescue card zero write" \
+     && printf '%s\n' "$r" | sed -n '/^----$/,$p' | grep -A1 "stage rescue card zero write" | grep -q "stage rescue card detach"; then
+    pass "card init fills what dd left before the pool; card zero fills and detaches"
+  else
+    fail "card zero / init order: $r"
   fi
   r=$(run_elebake stage rescue card pool unitr b)
   if printf '%s\n' "$r" | grep -q "zpool create -o altroot=.* 'zcard' '/dev/da1p3.eli'" && printf '%s\n' "$r" | grep -q "zfs create -o mountpoint=none -o canmount=off 'zcard/ROOT'" \

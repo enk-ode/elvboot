@@ -16,6 +16,7 @@ elebake stage rescue passphrase <stage>
 elebake stage rescue card open <stage> b                 # geli attach with the passphrase and the key file, the pool imported
 sudo zpool online -e zcard da1p3.eli                      # the pool grows into the partition
 elebake stage rescue card close <stage> b
+elebake stage rescue card zero <stage> b                 # the grown part was never written: every sector without a valid HMAC gets zeros (the pool exported, minutes)
 elebake ram close
 elebake stage witness drop <stage> zcard-b
 elebake stage witness add <stage> zcard-b da1p3
