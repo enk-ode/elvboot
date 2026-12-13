@@ -479,24 +479,24 @@ ___stage_quarantine_show1() {
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log $(sq "#     $line")"
         done
         line=$(grep -c . "$ELEBAKE_BASE/stage/$1/quarantine/baseline/MANIFEST" 2>/dev/null)
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '#   baseline: ${line:-0} entries$(test -s "$ELEBAKE_BASE/stage/$1/quarantine/baseline/MANIFEST.asc" && printf ', signed')'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '#   baseline: $(optional_get_or_else line '0') entries$(test -s "$ELEBAKE_BASE/stage/$1/quarantine/baseline/MANIFEST.asc" && printf ', signed')'"
 }
 
-#@help ___stage_dump_quarantine1
-# @command stage dump quarantine <stage>
+#@help ___stage_dump_quarantine2
+# @command stage dump quarantine <stage> <as>
 # @summary Dump block: the quarantine description replayed -- dataset, pool, partition, keyfile, user and swap add, one rc add per line; the snapshot, the receipt and the baseline are built or read, not replayed
 # @group   provisioning
 # @internal
 # @see     stage dump
 # @see     stage quarantine show
 #@end
-___stage_dump_quarantine1() {
+___stage_dump_quarantine2() {
         local r="" f=""
         for r in dataset pool partition keyfile user swap; do
-                test -s "$ELEBAKE_BASE/stage/$1/quarantine/$r" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine $r add '$1' '$(sed -n 1p "$ELEBAKE_BASE/stage/$1/quarantine/$r")'"
+                test -s "$ELEBAKE_BASE/stage/$1/quarantine/$r" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine $r add '$2' '$(sed -n 1p "$ELEBAKE_BASE/stage/$1/quarantine/$r")'"
         done
         grep . "$ELEBAKE_BASE/stage/$1/quarantine/rc" 2>/dev/null | while IFS= read -r f; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine rc add '$1' $(sq "$f")"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine rc add '$2' $(sq "$f")"
         done
         :
 }
@@ -845,7 +845,7 @@ _stage_quarantine_guard_file1() {
 # @see     stage quarantine verify
 #@end
 ___stage_quarantine_baseline1() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}"
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine dataset mounted '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" archive key pinned"
@@ -931,7 +931,7 @@ __stage_quarantine_keyfile_present1() {
         if test -s "$d/$name"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'quarantine key file $d/$name present'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage quarantine: no $d/${name:-<keyfile>} on the RAM disk (elebake ram open, then the seed line of workflow quarantine)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage quarantine: no $d/$(optional_get_or_else name '<keyfile>') on the RAM disk (elebake ram open, then the seed line of workflow quarantine)'"
         fi
 }
 
@@ -1178,7 +1178,7 @@ _stage_quarantine_container_check1() {
 # @see     stage quarantine baseline
 #@end
 ___stage_quarantine_verify1() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}"
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine value set '$1' snapshot"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage quarantine baseline present '$1'"
@@ -1231,7 +1231,7 @@ _stage_quarantine_tree_check1() {
         local alt="$ELEBAKE_ROOT/mnt/$1-quarantine-container/root" m="$ELEBAKE_BASE/stage/$1/quarantine/baseline/MANIFEST"
         emit_note "stage quarantine verify '$1': the tree on $alt against the baseline ($(grep -c . "$m" 2>/dev/null) entries)"
         printf '%s\n' "cd '$alt' || exit 1"
-        printf '%s\n' "t=\$(mktemp) || exit 1"
+        printf '%s\n' "t=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1"
         printf '%s\n' "sed -E 's/ (sha256|symlink)=[^ ]*\$//' '$m' | LC_ALL=C sort > \"\$t\""
         printf '%s\n' "f=\$( { while IFS= read -r l; do p=\${l% *}; v=\${l##* }; case \"\$v\" in symlink=*) if [ ! -L \"\$p\" ]; then echo \"MISSING SYMLINK \$p\"; elif [ \"\$(readlink \"\$p\")\" != \"\${v#symlink=}\" ]; then echo \"RETARGETED \$p\"; fi;; sha256=*) if [ ! -f \"\$p\" ]; then echo \"MISSING \$p\"; elif [ \"\$(sha256 -q \"\$p\")\" != \"\${v#sha256=}\" ]; then echo \"CHANGED \$p\"; fi;; esac; done < '$m'; find -x . \\( -type f -o -type l \\) | sed 's|^\\./||' | LC_ALL=C sort | comm -13 \"\$t\" - | sed 's/^/UNLISTED /'; } )"
         printf '%s\n' "rm -f \"\$t\""

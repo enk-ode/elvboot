@@ -62,12 +62,14 @@ __openpgp_keyid_valid1() {
 # @see     openpgp add
 #@end
 _openpgp_record3() {
+        local home="$3"
+        test -n "$home" || home=default
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/openpgp/$1'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/openpgp/$1'"
         printf '%s\n' "echo '$2' > '$ELEBAKE_BASE/openpgp/$1/keyid'"
         printf '%s\n' "echo '$3' > '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/openpgp/$1/keyid' '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
-        printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '${3:-default}' >&2"
+        printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '$home' >&2"
 }
 
 #@help _openpgp_prerequisites0
@@ -97,7 +99,7 @@ ___openpgp_dump0() {
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$(basename "$rec")' '$(head -n1 "$rec/keyid" 2>/dev/null)' $(rebase_db_path "$(head -n1 "$rec/gnupghome" 2>/dev/null)")"
                 backend_dump_extra_lines openpgp "$(basename "$rec")" keyid gnupghome
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to dump'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to dump'"
 }
 
 #@help __openpgp_import2
@@ -124,7 +126,7 @@ ___openpgp_collect0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp collect '$(basename "$r")'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to collect'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to collect'"
 }
 
 #@help __openpgp_collect1

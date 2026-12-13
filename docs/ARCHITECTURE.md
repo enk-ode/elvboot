@@ -109,6 +109,47 @@ Interpreter pins live in `template/environment/` and are installed into
 a database by `environment init <profile>` (the profile's line 1 is the
 install list — a template that is not listed is not installed).
 
+### Variables are never implicit
+
+A variable the code reads is set. An unset variable is not a chance to invent
+a value: it is a critical error, and the run stops and names the variable.
+The correctness of everything above rests on this -- a stage that quietly ran
+with an invented value would no longer be the stage the database describes.
+
+So no line reads a variable with a fallback. The forms `${NAME:-value}`,
+`${NAME-value}`, `${NAME:=value}` and `${NAME=value}` appear nowhere: not in
+the program, not in a template, a service script or a suite
+(`test_no_implicit_variable` holds every tracked file against it). Code reads
+`$NAME`.
+
+Empty is not unset. A variable may be set and carry nothing; where the code
+has an answer for that case, it says so through the one access with a
+default:
+
+```sh
+optional_get_or_else <NAME> <default>
+```
+
+It prints the value of NAME, or the default when NAME is set and empty. For an
+unset NAME it stops the run like every other read.
+
+What makes every variable present is that each kind is built in one place:
+
+| Kind | What | Built by |
+|------|------|----------|
+| context | what a call hands to its children: `ELEBAKE_CONTEXT_*`, the base with its root, library and template directories, the trace and log files, the batch mode (`ELEBAKE_CONTEXT_VARIABLES`) | `context_enter` in the first process of a call, from the caller's shell -- the one place that is not isolated; `context_arguments` hands all of it to every child, and a child checks that it received all of it |
+| settings | what `template/environment` declares | the database: every file of `.env/default` and `.env/local` is a set variable (a comment or blank first line is the empty value). `environment_complete` stops a call on a database, or on an environment cache, that lacks a variable its profile names; `environment init <profile>` brings a database to the template. Without a database (help, bootstrap, init, complete, import) the values are the template's |
+
+The platform commands are constants of `elebake.sh`; there is no platform
+file and so no third kind. A script that cannot source the engine (a
+rendered hook, an rc.d script, a report helper, the wrapper `make install`
+writes) tests presence itself, with `${NAME+set}` or `$#`, before it reads.
+
+A default value therefore has exactly one home: the first line of the
+variable's file in `template/environment`. An interpreter pin
+(`ELEBAKE_INTERPRETER_<fn>`) is the one name that is asked for rather than
+read: a function without a pin runs under the interpreter of its type.
+
 ## 4. The database
 
 ```
@@ -158,7 +199,7 @@ The dump text is framed by `dump env prologue` (the restore-safe minimal
 variable set — deliberately WITHOUT function-specific interpreter pins,
 which could deactivate replayed commands) and `dump env epilogue` (the
 complete local override set, restored after the replay is done).
-`# Version: 2` in the header names the dump format; `# Serial:` the
+`# Version: 3` in the header names the dump format (format 2 carried secrets as arguments of its lines; `restore` still takes such a dump and lifts them out, file to file, before the replay); `# Serial:` the
 lineage counter, `# Strategy:` the vocabulary (complete | minimized),
 `# Bundle:` the seal. `restore` refuses at generation time whatever is
 not admissible — unsigned, signed by anyone but the pinned attest key,
@@ -179,7 +220,86 @@ after the `setenv` lines of the prologue and of the epilogue, rebuilds
 the cache (`environment cache off`, `environment cache on`) so the calls
 after it find it fresh.
 
-## 6. Testing
+## 6. Secrets travel by path
+
+Everything a function prints is kept: the trace of a call holds the
+command line with every argument, the text the function wrote ("input
+to interpreter") and what the interpreter answered. `ps(1)` shows the
+arguments of every running process. So a secret has exactly one way
+through the tool: **as the path of a file.** It is never a word of a
+command line and never part of the text a function prints; a running
+script moves the bytes from file to file with shell builtins and
+redirections, and the generated script names paths only.
+
+What counts as a secret: a clear text (word, passphrase, private key,
+key file), whatever a clear text can be guessed from offline (its hash,
+its salt), and every output that contains one of them. The tool knows
+its secrets by name, in one place each (`include/engine.sh`):
+
+- baselines whose macro ends in `_SECRET`, `_DURESS` or `_SALT`
+  (`secret_baseline`);
+- kenv records whose leaf is one of `ELEBAKE_KENV_MASK` -- salts,
+  answers (`secret_kenv`);
+- expectation records a claim measures `measure_answer` against -- the
+  hash of a sentinel answer, sha256(salt+word) (`secret_expectation`).
+
+A secret enters by hand through one door, `secret add <basename>`: ONE
+line of stdin -- typed on the terminal with the echo off, or redirected
+from a file of yours -- is kept as `.tmp/secret/<basename>` of the database
+(0600 in 0700). It is the one place where the generator reads a secret,
+and it writes inside `.tmp` only. The commands that store a secret take
+the `<basename>` where a public value would stand; a running script moves
+the line into the record and the kept file goes:
+
+| record | command |
+|---|---|
+| baseline `*_SECRET`, `*_DURESS`, `*_SALT` | `stage baseline add <stage> <MACRO> <digest\|string\|int> <basename>` |
+| kenv leaf of `ELEBAKE_KENV_MASK` | `stage kenv add <stage> <key> <basename>` |
+| hash of a sentinel answer, with its class | `answer hash add <stage> <phase> <loader-gate> <name> <basename> <policy-template>` |
+| hash of a sentinel answer, the record alone | `expectation secret add <name> <label> <basename>` |
+
+`secret list` shows names and ages, never a value; `secret drop <basename>`
+removes one that no command took. A kept secret does not lie in the
+database for good: `secret prune` removes every one older than
+`ELEBAKE_SECRET_LIFETIME` minutes, and `secret add` and `secret list` begin
+with it.
+
+Two more ways need no typing of the value at all: `stage baseline random
+<stage> <MACRO> <bytes>` and `stage kenv random <stage> <key> <bytes>` make
+it inside the running script (`openssl rand`), straight into the record;
+`stage baseline prompt <stage> <MACRO>`, `answer add` and `answer file add`
+read a WORD (hidden on `/dev/tty`, or from a table of yours) and keep only
+what is derived from it, as a kept secret that the same batch takes.
+`expectation add` refuses the name of a secret expectation.
+
+On the way out the same holds. `show` prints `<redacted>` without
+reading the record. `stage site mk` and the hook renderers append a
+secret to the file they build from a running script, after the public
+parts went through the output. A dump names the record of a secret as a
+file of the bundle (`stage import <stage> baselines <path>`), so the
+dump text carries the path and the bundle the bytes; a fork takes the
+parent's records the same way. `stage loaderconf check` reports drift
+of a secret line without its value.
+
+A secret expectation goes the same ways. `expectation show`, `claim
+show` and `gate show` print `<redacted>`; the checks of a binding hand
+on `<redacted>` in place of the value. The renderers of the hooks and
+of foundation.c print a mark, `@elebake-expectation:<name>@`, where the
+value belongs, and the last step of the render, `stage secrets fill
+<file>`, replaces the marks from the records inside a running script
+(awk reads each record with getline; the rendered file is 0600). The
+dump names the record as a file of the bundle (`foundation import
+expectations <path>`). The redacted filter drops the records of secret
+baselines and kenv leaves and every expectation record from the bundle;
+the forensic report prints the length of a secret, never its value.
+
+The help of every command that touches a secret says how it travels
+(`Secrets:` in `elebake help <command>`, the `@secret` lines of the
+help block). A value typed as an argument by mistake is refused, but it
+has been typed: the trace of that call and the shell history hold it --
+change the secret.
+
+## 7. Testing
 
 Three suites, one framework (`--maxprocs N` runs test functions/stories
 as parallel worker processes; aggregated summary):

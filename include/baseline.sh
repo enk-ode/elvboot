@@ -62,19 +62,391 @@ __stage_baseline_fields_valid3() {
         fi
 }
 
-#@help ___stage_baseline_add4
+#@help __stage_baseline_add4
 # @command stage baseline add <stage> <MACRO> <digest|string|int> <value>
-# @summary Store one build-provided value of the stage: a LOADER_TRUST_* macro the loader sources consume, rendered into site.mk by 'stage site mk' (digest: 64 hex -> byte list; string: C string; int: bare). Immutable: an identical re-add is a no-op, a differing one is refused (drop first). This is where gate slots (gate add) and provider windows get their values; the dump replays every record
+# @summary Store one build-provided value of the stage: a LOADER_TRUST_* macro the loader sources consume, rendered into site.mk by 'stage site mk' (digest: 64 hex -> byte list; string: C string; int: bare). Immutable: an identical re-add is a no-op, a differing one is refused (drop first). This is where gate slots (gate add) and provider windows get their values; the dump replays every record. A secret (*_SECRET, *_DURESS, *_SALT) is named, not given: the last argument is then the <basename> under which 'secret add' kept it
 # @group   provisioning
+# @secret  the value of a secret macro: .tmp/secret/<basename> (secret add) -> stage/<stage>/baselines/<MACRO> (0600), moved by the running script; the kept file goes
 # @example elebake stage baseline add daily-v1 LOADER_TRUST_TIME_BOOT_MAX_MS int 90000
 # @see     stage baseline learn
 # @see     stage site mk
 # @see     gate add
+# @see     secret add
 #@end
-___stage_baseline_add4() {
+__stage_baseline_add4() {
+        if secret_baseline "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline secret add $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4")"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline value add $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4")"
+        fi
+}
+
+#@help ___stage_baseline_value_add4
+# @command stage baseline value add <stage> <MACRO> <digest|string|int> <value>
+# @summary The way of 'stage baseline add' for a public macro: it names no secret, the fields fit, the stage exists; then the record is written, or found unchanged
+# @group   provisioning
+# @internal
+# @see     stage baseline add
+#@end
+___stage_baseline_value_add4() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline public $(sq "$2")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline fields valid '$2' '$3' $(sq "$4")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline write '$1' '$2' '$3' $(sq "$4")"
+}
+
+#@help __stage_baseline_public1
+# @command stage baseline public <MACRO>
+# @summary The macro names no secret (not *_SECRET, *_DURESS, *_SALT): a comment line, else an error line -- a secret never travels as an argument; it is named (secret add), typed hidden, or made where it is stored
+# @group   provisioning
+# @internal
+# @see     stage baseline add
+# @see     stage baseline secret add
+#@end
+__stage_baseline_public1() {
+        if secret_baseline "$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline add: $1 is a secret and never travels as an argument (trace, ps, history) -- secret add <basename>, then stage baseline add <stage> $1 <type> <basename> | stage baseline random <stage> $1 <bytes> | stage baseline prompt <stage> $1'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'baseline $1 names no secret'"
+        fi
+}
+
+#@help __stage_baseline_name_valid1
+# @command stage baseline name valid <MACRO>
+# @summary The macro is LOADER_TRUST_<NAME> (A-Z, 0-9, _): a comment line, else an error line
+# @group   provisioning
+# @internal
+# @see     stage baseline secret add
+# @see     stage baseline random
+# @see     stage baseline prompt
+#@end
+__stage_baseline_name_valid1() {
+        if printf '%s\n' "$1" | grep -qx 'LOADER_TRUST_[A-Z0-9_]*'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'baseline macro $1 named'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline: macro must be LOADER_TRUST_<NAME>: $1'"
+        fi
+}
+
+#@help __secret_file_private1
+# @command secret file private <file>
+# @summary The file that carries a secret is an absolute path, readable, and readable by its owner only (mode ?00): a comment line, else an error line
+# @group   provisioning
+# @internal
+# @see     stage baseline secret add
+# @see     answer file add
+#@end
+__secret_file_private1() {
+        if test "${1#/}" != "$1" && test "${1%%*\'*}" = "$1" && test -f "$1" && test -r "$1" && stat -f %Lp "$1" | grep -qx ".00"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'file $1 readable by its owner only'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'a file that carries a secret is named by its absolute path and readable by its owner only (chmod 0600): $(printf '%s' "$1" | tr -d "'")'"
+        fi
+}
+
+#@help ___secret_add1
+# @command secret add <basename>
+# @summary The one way a secret enters by hand: ONE line read from stdin -- typed on the terminal with echo off, or redirected from a file of yours ('< file') -- is kept as .tmp/secret/<basename> of the database (directory 0700, file 0600). The commands that store a secret take this <basename> in the place of the value (stage baseline add, stage kenv add, answer hash add, expectation secret add): a running script moves the line into the record and the kept file goes; one that no command takes is removed after ELEBAKE_SECRET_LIFETIME minutes (secret prune, the first step here). The value is in no argument, no trace and no output. Do not write the value into the command line that feeds stdin (printf '...' | elebake secret add: the history of your shell keeps it)
+# @group   provisioning
+# @secret  the value: stdin (terminal with echo off, or a file) -> .tmp/secret/<basename> (0600), read by the generator -- the one function that reads a secret; the command that takes the name moves it on and removes the file
+# @example elebake secret add word < /home/me/.elebake/db/.ram/word
+# @see     secret drop
+# @see     secret list
+# @see     secret prune
+# @see     stage baseline add
+# @see     stage kenv add
+# @see     answer hash add
+# @see     expectation secret add
+#@end
+___secret_add1() {
+        secret_read "$1"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret prune"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret name valid $(sq "$1")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret place $(sq "$1")"
+}
+
+#@help ___secret_list0
+# @command secret list
+# @summary The kept secrets that wait for a command: first 'secret prune', then one line per secret, its name and its age in minutes -- never the value
+# @group   provisioning
+# @example elebake secret list
+# @see     secret add
+# @see     secret prune
+#@end
+___secret_list0() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret prune"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret show"
+}
+
+#@help _secret_show0
+# @command secret show
+# @summary Print one line per kept secret of .tmp/secret: '<basename> <minutes>m', the age from the file's modification time; the files are not opened. No secret kept is a comment line
+# @group   provisioning
+# @internal
+# @see     secret list
+#@end
+_secret_show0() {
+        local f="" now="" n=0
+        now=$(date +%s)
+        for f in "$ELEBAKE_BASE"/.tmp/secret/*; do
+                test -f "$f" || continue
+                printf '%s %sm\n' "${f##*/}" "$(( (now - $(stat -f %m "$f")) / 60 ))"
+                n=$((n + 1))
+        done
+        test "$n" -gt 0 || printf '%s\n' '# no secret kept'
+}
+
+#@help ___secret_prune0
+# @command secret prune
+# @summary Remove every kept secret older than ELEBAKE_SECRET_LIFETIME minutes: a secret that no command took does not lie in the database for good. 'secret add' and 'secret list' begin with it
+# @group   provisioning
+# @env     ELEBAKE_SECRET_LIFETIME  the minutes a kept secret may wait
+# @example elebake secret prune
+# @see     secret add
+# @see     secret list
+#@end
+___secret_prune0() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret lifetime valid"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret expire"
+}
+
+#@help __secret_lifetime_valid0
+# @command secret lifetime valid
+# @summary ELEBAKE_SECRET_LIFETIME is a number of minutes (1..99999): a comment line, else an error line
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_SECRET_LIFETIME  the minutes a kept secret may wait
+# @see     secret prune
+#@end
+__secret_lifetime_valid0() {
+        if printf '%s\n' "$ELEBAKE_SECRET_LIFETIME" | grep -qx '[1-9][0-9]\{0,4\}'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'a kept secret waits $ELEBAKE_SECRET_LIFETIME minutes at most'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'secret prune: ELEBAKE_SECRET_LIFETIME is a number of minutes (1..99999)'"
+        fi
+}
+
+#@help _secret_expire0
+# @command secret expire
+# @summary Act terminal: find under .tmp/secret every file older than ELEBAKE_SECRET_LIFETIME minutes, remove it and name it in a note (the name, never the content)
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_SECRET_LIFETIME  the minutes a kept secret may wait
+# @secret  the kept values past their time: removed by the running script, not read
+# @see     secret prune
+#@end
+_secret_expire0() {
+        cat <<EOF
+if [ -d '$ELEBAKE_BASE/.tmp/secret' ]; then find '$ELEBAKE_BASE/.tmp/secret' -type f -mmin +'$ELEBAKE_SECRET_LIFETIME' -print -exec rm -f {} + | sed 's|.*/|# secret past its time ($ELEBAKE_SECRET_LIFETIME minutes), removed: |' >&2; fi
+EOF
+}
+
+#@help __secret_name_valid1
+# @command secret name valid <basename>
+# @summary The name of a kept secret is letters, digits, _ . - and does not begin with a dot: a comment line, else an error line
+# @group   provisioning
+# @internal
+# @see     secret add
+#@end
+__secret_name_valid1() {
+        if secret_name "$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'secret $1 named'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'secret: the name is letters, digits, _ . - and does not begin with a dot'"
+        fi
+}
+
+#@help _secret_place1
+# @command secret place <basename>
+# @summary Act terminal: the line 'secret add' read (.tmp/secret/.incoming) becomes .tmp/secret/<basename>, replacing an older one of that name; nothing read is an error and exit 1
+# @group   provisioning
+# @internal
+# @secret  the value: .tmp/secret/.incoming -> .tmp/secret/<basename> (0600), a rename inside the running script
+# @see     secret add
+#@end
+_secret_place1() {
+        cat <<EOF
+if [ -s '$ELEBAKE_BASE/.tmp/secret/.incoming' ]; then mv -f '$ELEBAKE_BASE/.tmp/secret/.incoming' '$ELEBAKE_BASE/.tmp/secret/$1' || exit 1; printf '%s\\n' '# secret $1 kept (.tmp/secret/$1, 0600) until a command takes it or secret drop removes it' >&2
+else rm -f '$ELEBAKE_BASE/.tmp/secret/.incoming'; printf '# Error: %s\\n' 'secret add: nothing read from stdin -- nothing kept' >&2; exit 1; fi
+EOF
+}
+
+#@help ___secret_drop1
+# @command secret drop <basename>
+# @summary Remove a kept secret that no command took (and what an interrupted 'secret add' left): the name is valid, then the file goes
+# @group   provisioning
+# @example elebake secret drop word
+# @see     secret add
+#@end
+___secret_drop1() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret name valid $(sq "$1")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret erase $(sq "$1")"
+}
+
+#@help _secret_erase1
+# @command secret erase <basename>
+# @summary Act terminal: rm -f of .tmp/secret/<basename> and of .tmp/secret/.incoming
+# @group   provisioning
+# @internal
+# @secret  the value: the kept file is removed
+# @see     secret drop
+#@end
+_secret_erase1() {
+        printf '%s\n' "rm -f '$ELEBAKE_BASE/.tmp/secret/$1' '$ELEBAKE_BASE/.tmp/secret/.incoming'"
+}
+
+#@help __secret_exists1
+# @command secret exists <basename>
+# @summary The secret is at hand: the name is valid and .tmp/secret/<basename> holds a line: a comment line, else an error line (secret add first)
+# @group   provisioning
+# @internal
+# @see     secret add
+#@end
+__secret_exists1() {
+        if secret_name "$1" && test -s "$ELEBAKE_BASE/.tmp/secret/$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'secret $1 at hand'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'no such secret at hand -- secret add <basename> first (one line from stdin: typed hidden, or < file)'"
+        fi
+}
+
+#@help ___stage_baseline_secret_add4
+# @command stage baseline secret add <stage> <MACRO> <digest|string|int> <basename>
+# @summary The way of 'stage baseline add' for a secret macro: the macro is named, the stage exists, the secret <basename> is at hand (secret add); then the running script moves its line into the record as '<type> <value>' -- or finds the record unchanged -- and the kept file goes
+# @group   provisioning
+# @internal
+# @secret  the value: .tmp/secret/<basename> -> stage/<stage>/baselines/<MACRO> (0600), moved by the running script; the kept file is removed
+# @see     stage baseline add
+# @see     secret add
+#@end
+___stage_baseline_secret_add4() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline name valid '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret exists $(sq "$4")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline secret write '$1' '$2' $(sq "$3") '$4'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret drop '$4'"
+}
+
+#@help __stage_baseline_secret_write4
+# @command stage baseline secret write <stage> <MACRO> <digest|string|int> <basename>
+# @summary The record is there already: rewrite to 'stage baseline secret same', else to 'stage baseline secret record'
+# @group   provisioning
+# @internal
+# @see     stage baseline secret add
+#@end
+__stage_baseline_secret_write4() {
+        if test -f "$ELEBAKE_BASE/stage/$1/baselines/$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline secret same '$1' '$2' $(sq "$3") '$4'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline secret record '$1' '$2' $(sq "$3") '$4'"
+        fi
+}
+
+#@help _stage_baseline_secret_same4
+# @command stage baseline secret same <stage> <MACRO> <digest|string|int> <basename>
+# @summary Act terminal: the script that compares '<type> <line of the kept secret>' with the record -- identical is a note (unchanged), different an error and exit 1 (baselines are immutable, drop first). The lines stay in the script
+# @group   provisioning
+# @internal
+# @secret  the value: read by the running script from .tmp/secret/<basename> and from the record, compared there, printed nowhere
+# @see     stage baseline secret add
+#@end
+_stage_baseline_secret_same4() {
+        cat <<EOF
+a=""; b=""; IFS= read -r a < '$ELEBAKE_BASE/.tmp/secret/$4' || :; IFS= read -r b < '$ELEBAKE_BASE/stage/$1/baselines/$2' || :
+if [ -n "\$a" ] && [ "$3 \$a" = "\$b" ]; then unset a b; printf '%s\\n' '# baseline $2 of $1 already recorded (unchanged)' >&2
+else unset a b; printf '# Error: %s\\n' 'stage baseline add: $2 of $1 exists with a different value (immutable; stage baseline drop first)' >&2; exit 1; fi
+EOF
+}
+
+#@help _stage_baseline_secret_record4
+# @command stage baseline secret record <stage> <MACRO> <digest|string|int> <basename>
+# @summary Act terminal: the script that reads the line of the kept secret, checks it against the type (digest: 64 hex; int: digits; string: no quotes, spaces or backslashes) and writes '<type> <value>' as baselines/<MACRO> of the stage, directory 0700, file 0600 (umask 077 before the write); a line that does not fit is an error and exit 1, nothing written
+# @group   provisioning
+# @internal
+# @secret  the value: .tmp/secret/<basename> -> stage/<stage>/baselines/<MACRO>, by the running script (shell builtins only: no process sees it as an argument)
+# @see     stage baseline secret add
+#@end
+_stage_baseline_secret_record4() {
+        cat <<EOF
+umask 077
+v=""; IFS= read -r v < '$ELEBAKE_BASE/.tmp/secret/$4' || :
+t='$3'; ok=yes
+case "\$v" in ''|*[\\"\\'\\\\\\ ]*) ok=no ;; esac
+case "\$t" in
+digest) case "\$v" in *[!0-9a-f]*) ok=no ;; esac; [ "\${#v}" -eq 64 ] || ok=no ;;
+int) case "\$v" in *[!0-9]*) ok=no ;; esac ;;
+string) ;;
+*) ok=no ;;
+esac
+if [ "\$ok" != yes ]; then unset t v; printf '# Error: %s\\n' 'stage baseline add: the secret $4 does not fit the type $3 (digest 64 hex, int digits, no quotes/spaces/backslashes)' >&2; exit 1; fi
+$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/baselines' && $MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/stage/$1/baselines' && printf '%s %s\\n' "\$t" "\$v" > '$ELEBAKE_BASE/stage/$1/baselines/$2' && $MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/stage/$1/baselines/$2' || { unset t v; printf '# Error: %s\\n' 'stage baseline add: cannot write $2 of $1' >&2; exit 1; }
+printf '%s\\n' "# baseline $2 of $1: \$t (site mk renders it; rebuild + sign + deploy to arm it)" >&2; unset t v
+EOF
+}
+
+#@help ___stage_baseline_random3
+# @command stage baseline random <stage> <MACRO> <bytes>
+# @summary Make a secret where it is stored: <bytes> random bytes (8..64) from openssl rand, as hex, become the string baseline <MACRO> of the stage -- written by the running script straight into the record. Nobody types the value and no command line, trace or history carries it. For the secrets that are random by nature: LOADER_TRUST_RECORD_SALT (16 bytes), LOADER_TRUST_WORD_SECRET (32 bytes). Immutable: an existing record is refused (drop first)
+# @group   provisioning
+# @secret  the value: made by the running script (openssl rand) -> stage/<stage>/baselines/<MACRO> (0600); it exists nowhere else
+# @example elebake stage baseline random daily-v1 LOADER_TRUST_RECORD_SALT 16
+# @see     stage baseline secret add
+# @see     stage baseline prompt
+#@end
+___stage_baseline_random3() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline name valid '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret random bytes valid $(sq "$3")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline absent '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline random record '$1' '$2' '$3'"
+}
+
+#@help __secret_random_bytes_valid1
+# @command secret random bytes valid <bytes>
+# @summary The count is a number from 8 to 64: a comment line, else an error line
+# @group   provisioning
+# @internal
+# @see     stage baseline random
+# @see     stage kenv random
+#@end
+__secret_random_bytes_valid1() {
+        if printf '%s\n' "$1" | grep -qx '[0-9]\{1,2\}' && test "$1" -ge 8 && test "$1" -le 64; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment '$1 random bytes'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'random: bytes must be a number from 8 to 64'"
+        fi
+}
+
+#@help __stage_baseline_absent2
+# @command stage baseline absent <stage> <MACRO>
+# @summary The stage has no such baseline record yet: a comment line, else an error line (immutable; drop first)
+# @group   provisioning
+# @internal
+# @see     stage baseline random
+#@end
+__stage_baseline_absent2() {
+        if test -e "$ELEBAKE_BASE/stage/$1/baselines/$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline: $2 of $1 exists (immutable; stage baseline drop first)'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no baseline $2 of $1 yet'"
+        fi
+}
+
+#@help _stage_baseline_random_record3
+# @command stage baseline random record <stage> <MACRO> <bytes>
+# @summary Act terminal: the script that writes 'string <hex of the random bytes>' as baselines/<MACRO> of the stage, directory 0700, file 0600 (umask 077 before the write); a failed openssl is an error and exit 1, the record removed
+# @group   provisioning
+# @internal
+# @secret  the value: openssl rand -> shell builtin printf -> the record; no argument, no output
+# @see     stage baseline random
+#@end
+_stage_baseline_random_record3() {
+        cat <<EOF
+umask 077
+$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/baselines' && $MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/stage/$1/baselines' || exit 1
+v=\$(openssl rand -hex '$3') && [ "\${#v}" -eq "\$(($3 * 2))" ] && printf 'string %s\\n' "\$v" > '$ELEBAKE_BASE/stage/$1/baselines/$2' && $MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/stage/$1/baselines/$2' || { unset v; rm -f '$ELEBAKE_BASE/stage/$1/baselines/$2'; printf '# Error: %s\\n' 'stage baseline random: no random bytes for $2 of $1 -- nothing recorded' >&2; exit 1; }
+unset v; printf '%s\\n' '# baseline $2 of $1: string, $3 random bytes (site mk renders it; rebuild + sign + deploy to arm it)' >&2
+EOF
 }
 
 #@help __stage_baseline_write4
@@ -214,13 +586,13 @@ ___stage_baseline_show2() {
 _stage_baseline_render_head2() {
         local type="" value=""
         read -r type value 2>/dev/null < "$ELEBAKE_BASE/stage/$1/baselines/$2"
-        case "$2" in *_SECRET|*_DURESS|*_SALT) value='<redacted>' ;; esac
+        secret_baseline "$2" && value='<redacted>'
         printf '# %s (%s): %s\n' "$2" "$type" "$value"
 }
 
 #@help __stage_baseline_render_show2
 # @command stage baseline render show <stage> <MACRO>
-# @summary The record's type word dispatches the rendering (lifting): 'stage baseline show <type> <MACRO> <value>'
+# @summary The record's type word dispatches the rendering (lifting): 'stage baseline show <type> <MACRO> <value>'; a secret (*_SECRET, *_DURESS, *_SALT) is not lifted -- 'stage baseline show secret <MACRO>'
 # @group   provisioning
 # @internal
 # @see     stage baseline show
@@ -228,7 +600,11 @@ _stage_baseline_render_head2() {
 __stage_baseline_render_show2() {
         local type="" value=""
         read -r type value 2>/dev/null < "$ELEBAKE_BASE/stage/$1/baselines/$2"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline show $type '$2' '$value'"
+        if secret_baseline "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline show secret '$2'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline show $type '$2' '$value'"
+        fi
 }
 
 #@help _stage_baseline_show_digest2
@@ -253,17 +629,27 @@ _stage_baseline_line_digest2() {
         printf "CFLAGS+= -D%s='%s'\n" "$1" "$(printf '%s' "$2" | sed 's/\(..\)/0x\1,/g; s/,$//')"
 }
 
+#@help _stage_baseline_show_secret1
+# @command stage baseline show secret <MACRO>
+# @summary Print the -D line of a secret baseline with <redacted> in place of the value: a terminal is recorded and pasted, a trace is kept -- the record holds the value, 'stage site mk' moves it from file to file
+# @group   provisioning
+# @internal
+# @secret  the value: not read here
+# @see     stage baseline show
+#@end
+_stage_baseline_show_secret1() {
+        printf '#   CFLAGS+= -D%s=<redacted>\n' "$1"
+}
+
 #@help _stage_baseline_show_string2
 # @command stage baseline show string <MACRO> <value>
-# @summary Print the -D line site mk renders for a string baseline: the string as a C string literal; the values of *_SECRET, *_DURESS and *_SALT macros show as <redacted> (a terminal is recorded and pasted; the record holds the value)
+# @summary Print the -D line site mk renders for a string baseline: the string as a C string literal
 # @group   provisioning
 # @internal
 # @see     stage baseline show
 #@end
 _stage_baseline_show_string2() {
-        local value="$2"
-        case "$1" in *_SECRET|*_DURESS|*_SALT) value='<redacted>' ;; esac
-        printf '#   CFLAGS+= -D%s=\\"%s\\"\n' "$1" "$value"
+        printf '#   CFLAGS+= -D%s=\\"%s\\"\n' "$1" "$2"
 }
 
 #@help _stage_baseline_line_string2
@@ -347,15 +733,21 @@ __stage_baseline_learn_read3() {
         fi
 }
 
-#@help ___stage_dump_baselines1
-# @internal dump block (cat-pinned): one 'stage baseline add' replay per record
+#@help ___stage_dump_baselines2
+# @internal dump block (cat-pinned): one 'stage baseline add' replay per record; a secret (*_SECRET, *_DURESS, *_SALT) is not read: its record travels as a file of the bundle, one 'stage import <as> baselines <path>' (the dump carries the path, a redacted bundle drops the file and restore comments the line out); read from <stage>, written for the stage name <as>
+# @secret  the value of a secret baseline: not read; record file -> bundle -> record file, by path
+# @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 #@end
-___stage_dump_baselines1() {
-        local f="" type="" value=""
+___stage_dump_baselines2() {
+        local f="" type="" value="" declared=no
         for f in "$ELEBAKE_BASE/stage/$1"/baselines/*; do
                 [ -f "$f" ] || continue
+                test "$declared" = yes || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'baselines'"
+                declared=yes
+                secret_baseline "${f##*/}" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'baselines' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/baselines/${f##*/}\""
+                secret_baseline "${f##*/}" && continue
                 read -r type value 2>/dev/null < "$f"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add '$1' '${f##*/}' '$type' '$value'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add '$2' '${f##*/}' '$type' '$value'"
         done
 }
 
@@ -371,23 +763,68 @@ ___stage_site_mk_baselines1() {
         local f="" lines=0
         for f in "$ELEBAKE_BASE/stage/$1"/baselines/*; do
                 [ -f "$f" ] || continue
+                secret_baseline "${f##*/}" && continue
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk baseline '$1' '${f##*/}'"
                 lines=$((lines + 1))
         done
-        test "$lines" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no baselines'"
+        test "$lines" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no public baselines'"
+}
+
+#@help ___stage_site_mk_secrets2
+# @command stage site mk secrets <stage> <file>
+# @summary The stage's secret baselines (*_SECRET, *_DURESS, *_SALT) as -D lines of site.mk, appended by a running script each: one 'stage site mk secret <stage> <MACRO> <file>' per record (none is a comment line). They do not pass through this batch's output like the public parts -- what a function prints is kept in the trace
+# @group   provisioning
+# @internal
+# @secret  the values: not read here
+# @see     stage site mk
+#@end
+___stage_site_mk_secrets2() {
+        local f="" lines=0
+        for f in "$ELEBAKE_BASE/stage/$1"/baselines/*; do
+                [ -f "$f" ] || continue
+                secret_baseline "${f##*/}" || continue
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk secret '$1' '${f##*/}' '$2'"
+                lines=$((lines + 1))
+        done
+        test "$lines" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no secret baselines'"
+}
+
+#@help _stage_site_mk_secret3
+# @command stage site mk secret <stage> <MACRO> <file>
+# @summary Act terminal: the script that reads the record of one secret baseline and appends its -D line to <file>.new (digest: byte list; string: C string; int: bare) -- from the record to the file, with shell builtins and a pipe; nothing on a command line, nothing printed
+# @group   provisioning
+# @internal
+# @secret  the value: stage/<stage>/baselines/<MACRO> -> <file>.new (0600), by the running script
+# @see     stage site mk secrets
+#@end
+_stage_site_mk_secret3() {
+        cat <<EOF
+t=""; v=""; read -r t v < '$ELEBAKE_BASE/stage/$1/baselines/$2' || :
+case "\$t" in
+digest) printf "CFLAGS+= -D%s='%s'\\n" '$2' "\$(printf '%s' "\$v" | sed 's/\\(..\\)/0x\\1,/g; s/,\$//')" >> '$3.new' ;;
+string) printf 'CFLAGS+= -D%s=\\\\"%s\\\\"\\n' '$2' "\$v" >> '$3.new' ;;
+int) printf 'CFLAGS+= -D%s=%s\\n' '$2' "\$v" >> '$3.new' ;;
+*) unset t v; printf '# Error: %s\\n' 'stage site mk: baseline $2 of $1 has no known type' >&2; exit 1 ;;
+esac
+unset t v
+EOF
 }
 
 #@help __stage_site_mk_baseline2
 # @command stage site mk baseline <stage> <MACRO>
-# @summary The record's type word dispatches the line (lifting): 'stage baseline line <type> <MACRO> <value>'
+# @summary The record's type word dispatches the line (lifting): 'stage baseline line <type> <MACRO> <value>'; a secret (*_SECRET, *_DURESS, *_SALT) is not lifted: an error line ('stage site mk secrets' moves it by path)
 # @group   provisioning
 # @internal
 # @see     stage site mk baselines
 #@end
 __stage_site_mk_baseline2() {
         local type="" value=""
-        read -r type value 2>/dev/null < "$ELEBAKE_BASE/stage/$1/baselines/$2"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline line $type '$2' '$value'"
+        if secret_baseline "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage site mk baseline: $2 is a secret and never travels as an argument (stage site mk secrets appends it by path)'"
+        else
+                read -r type value 2>/dev/null < "$ELEBAKE_BASE/stage/$1/baselines/$2"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline line $type '$2' '$value'"
+        fi
 }
 
 #@help ___stage_disks_add2
@@ -490,13 +927,13 @@ ___stage_disks_show1() {
         test -s "$ELEBAKE_BASE/stage/$1/disks" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  (empty -- stage disks add $1 <partition>)'"
 }
 
-#@help ___stage_dump_disks1
-# @internal dump block (cat-pinned): one 'stage disks add' replay per record
+#@help ___stage_dump_disks2
+# @internal dump block (cat-pinned): one 'stage disks add' replay per record; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_disks1() {
+___stage_dump_disks2() {
         local dev=""
         grep . "$ELEBAKE_BASE/stage/$1/disks" 2>/dev/null | while read -r dev; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage disks add '$1' '$dev'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage disks add '$2' '$dev'"
         done
 }
 
@@ -622,7 +1059,7 @@ ___stage_witness_show1() {
                 test -f "$f" || continue
                 name=${f##*/}
                 last=$(tail -n 1 "$ELEBAKE_BASE/stage/$1/witness-receipts/$name" 2>/dev/null)
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  $name: $(sed -n 1p "$f") -- ${last:-no receipt yet (stage witness measure $1)}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  $name: $(sed -n 1p "$f") -- $(optional_get_or_else last "no receipt yet (stage witness measure $1)")'"
                 last=$(tail -n 1 "$ELEBAKE_BASE/stage/$1/witness-receipts/$name.full" 2>/dev/null)
                 test -z "$last" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '    whole card: $last'"
                 last=$(tail -n 1 "$ELEBAKE_BASE/stage/$1/witness-receipts/$name.gpt" 2>/dev/null)
@@ -699,14 +1136,14 @@ printf '# witness anchor of %s: %s in index %s\\n' '$1' '$digest' '$idx' >&2
 EOF
 }
 
-#@help ___stage_dump_witness1
-# @internal dump block (cat-pinned): one 'stage witness add' replay per record
+#@help ___stage_dump_witness2
+# @internal dump block (cat-pinned): one 'stage witness add' replay per record; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_witness1() {
+___stage_dump_witness2() {
         local f=""
         for f in "$ELEBAKE_BASE/stage/$1"/witness/*; do
                 test -f "$f" || continue
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage witness add '$1' '${f##*/}' '$(sed -n 1p "$f")'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage witness add '$2' '${f##*/}' '$(sed -n 1p "$f")'"
         done
 }
 
@@ -746,8 +1183,8 @@ _stage_witness_tables2() {
         emit_note "stage witness tables '$1' '$2': the GPT header and entry array of /dev/$disk${medium:+ (the medium $medium)}"
         _stage_witness_digest2 "$1" "$2"
         test -z "$medium" || printf '%s\n' "if [ \"\$m\" != '$medium' ]; then printf '# witness %s: not in the slot (the slot carries the medium %s, the witness is %s) -- no table receipt\\n' '$2' \"\$m\" '$medium' >&2; exit 0; fi"
-        printf '%s\n' "ss=\$(diskinfo '/dev/$disk' | awk '{ print \$2 }'); test \"\${ss:-0}\" -ge 512 || exit 1"
-        printf '%s\n' "h=\$(mktemp) || exit 1; dd if='/dev/$disk' bs=\"\$ss\" skip=1 count=1 of=\"\$h\" 2>/dev/null || exit 1"
+        printf '%s\n' "ss=\$(diskinfo '/dev/$disk' | awk '{ print \$2 }'); test -n \"\$ss\" && test \"\$ss\" -ge 512 || exit 1"
+        printf '%s\n' "h=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; dd if='/dev/$disk' bs=\"\$ss\" skip=1 count=1 of=\"\$h\" 2>/dev/null || exit 1"
         printf '%s\n' "test \"\$(dd if=\"\$h\" bs=1 count=8 2>/dev/null)\" = 'EFI PART' || { rm -f \"\$h\"; printf '# Error: witness %s: /dev/%s carries no GPT\\n' '$2' '$disk' >&2; exit 1; }"
         printf '%s\n' "t=\$(od -An -tu8 -j72 -N8 \"\$h\" | tr -d ' '); e=\$(od -An -tu4 -j80 -N4 \"\$h\" | tr -d ' '); z=\$(od -An -tu4 -j84 -N4 \"\$h\" | tr -d ' ')"
         printf '%s\n' "g=\$({ dd if=\"\$h\" bs=1 count=92 2>/dev/null; dd if='/dev/$disk' bs=\"\$ss\" skip=\"\$t\" count=\"\$(((e * z + ss - 1) / ss))\" 2>/dev/null | head -c \"\$((e * z))\"; } | sha256 -q); rm -f \"\$h\""
@@ -775,7 +1212,7 @@ _stage_witness_compare_tables2() {
         medium=${last#* }; medium=${medium%% *}
         _stage_witness_digest2 "$1" "$2"
         printf '%s\n' "if [ \"\$m\" != '$medium' ]; then printf '# witness %s: not in the slot (the slot carries the medium %s, the witness is %s) -- table not compared\\n' '$2' \"\$m\" '$medium' >&2; exit 0; fi"
-        printf '%s\n' "ss=\$(diskinfo '/dev/$disk' | awk '{ print \$2 }'); h=\$(mktemp) || exit 1; dd if='/dev/$disk' bs=\"\$ss\" skip=1 count=1 of=\"\$h\" 2>/dev/null || exit 1"
+        printf '%s\n' "ss=\$(diskinfo '/dev/$disk' | awk '{ print \$2 }'); h=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; dd if='/dev/$disk' bs=\"\$ss\" skip=1 count=1 of=\"\$h\" 2>/dev/null || exit 1"
         printf '%s\n' "t=\$(od -An -tu8 -j72 -N8 \"\$h\" | tr -d ' '); e=\$(od -An -tu4 -j80 -N4 \"\$h\" | tr -d ' '); z=\$(od -An -tu4 -j84 -N4 \"\$h\" | tr -d ' ')"
         printf '%s\n' "g=\$({ dd if=\"\$h\" bs=1 count=92 2>/dev/null; dd if='/dev/$disk' bs=\"\$ss\" skip=\"\$t\" count=\"\$(((e * z + ss - 1) / ss))\" 2>/dev/null | head -c \"\$((e * z))\"; } | sha256 -q); rm -f \"\$h\""
         printf '%s\n' "if [ \"\$g\" = '${last##* }' ]; then printf '# witness %s partition table: unchanged since %s\\n' '$2' '${last%% *}' >&2; else printf '# Error: witness %s partition table CHANGED: %s, receipt of %s was %s\\n' '$2' \"\$g\" '${last%% *}' '${last##* }' >&2; exit 1; fi"
@@ -809,8 +1246,8 @@ _stage_witness_digest2() {
         part=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/witness/$2" 2>/dev/null)
         cat <<EOF
 u=\$(gpart list '${part%p[0-9]*}' | awk -v want='$part' '{ for (i = 1; i < NF; i++) if (\$i == "Name:") cur = \$(i + 1) } \$1 == "rawuuid:" && cur == want { print tolower(\$2); exit }'); test -n "\$u" || { printf '# Error: witness $2: no GPT uuid for $part (gpart list)\\n' >&2; exit 1; }
-set -- \$(diskinfo '/dev/$part' | awk '{ print \$2, \$3 }'); bss=\${1:-0}; msz=\${2:-0}; test "\$bss" -ge 512 || { printf '# Error: witness $2: diskinfo knows no /dev/$part\\n' >&2; exit 1; }
-set -- \$(geli dump '/dev/$part' 2>/dev/null | awk '\$1 == "flags:" { f = \$2 } \$1 == "sectorsize:" { s = \$2 } \$1 == "aalgo:" { a = \$2 } END { print f, s, a }'); flags=\${1:-}; ssz=\${2:-}; aalgo=\${3:-}
+set -- \$(diskinfo '/dev/$part' | awk '{ print \$2, \$3 }'); bss=0; msz=0; test \$# -lt 1 || bss=\$1; test \$# -lt 2 || msz=\$2; test "\$bss" -ge 512 || { printf '# Error: witness $2: diskinfo knows no /dev/$part\\n' >&2; exit 1; }
+set -- \$(geli dump '/dev/$part' 2>/dev/null | awk '\$1 == "flags:" { f = \$2 } \$1 == "sectorsize:" { s = \$2 } \$1 == "aalgo:" { a = \$2 } END { print f, s, a }'); flags=''; ssz=''; aalgo=''; test \$# -lt 1 || flags=\$1; test \$# -lt 2 || ssz=\$2; test \$# -lt 3 || aalgo=\$3
 test -n "\$ssz" || { printf '# Error: witness $2: /dev/$part carries no GELI metadata (geli dump)\\n' >&2; exit 1; }
 if [ \$((flags & 16)) -ne 0 ]; then
         case "\$aalgo" in HMAC/MD5) alen=16 ;; HMAC/SHA1|HMAC/RIPEMD160) alen=20 ;; HMAC/SHA256) alen=32 ;; HMAC/SHA384) alen=48 ;; HMAC/SHA512) alen=64 ;; *) printf '# Error: witness $2: unknown authentication algorithm %s\\n' "\$aalgo" >&2; exit 1 ;; esac
@@ -849,7 +1286,7 @@ _stage_witness_labels2() {
 
 #@help ___stage_witness_measure_full1
 # @command stage witness measure full <stage>
-# @summary The whole-card receipt of every witness of the stage, when the batch runs (root; minutes per card: the entire disk is read): sha256 over the disk the witness partition lives on -- GPT, every partition, the free space after the last one -- against which a later 'stage witness check full' tells any byte written anywhere on the card, inside or outside the containers. The stage exists and records witnesses; then one 'stage witness whole' per witness. A witness whose medium is not in the slot is skipped like 'stage witness measure'. The loader never reads this receipt; the report does, and so does the owner on suspicion
+# @summary The whole-card receipt of every witness of the stage, when the batch runs (root; minutes per card: the witness's partition is read whole): sha256 over the witness's partition and the free space after the last partition of its disk -- against which a later 'stage witness check full' tells any byte written into the container or behind the partitions. The ESP and the boot pool partition are not in this digest (the loader appends to the ESP at every boot), nor is the partition table, which has its own receipt (<name>.gpt). The stage exists and records witnesses; then one 'stage witness whole' per witness. A witness whose medium is not in the slot is skipped like 'stage witness measure'. The loader never reads this receipt; the report does, and so does the owner on suspicion
 # @group   provisioning
 # @example elebake stage witness measure full daily-v1
 # @see     stage witness measure
@@ -1090,7 +1527,7 @@ _stage_disk_uuid_record2() {
 # @see     stage site mk disks
 #@end
 _stage_disk_geli_measure2() {
-        printf '%s\n' "s=\$(diskinfo '/dev/$2' | awk '{ print \$3 }'); test \"\${s:-0}\" -ge 512 && dd if='/dev/$2' bs=512 skip=\$((s / 512 - 1)) count=1 2>/dev/null >> '$ELEBAKE_BASE/stage/$1/disks.measure/geli'"
+        printf '%s\n' "s=\$(diskinfo '/dev/$2' | awk '{ print \$3 }'); test -n \"\$s\" && test \"\$s\" -ge 512 && dd if='/dev/$2' bs=512 skip=\$((s / 512 - 1)) count=1 2>/dev/null >> '$ELEBAKE_BASE/stage/$1/disks.measure/geli'"
 }
 
 #@help _stage_disk_gpt_measure2
@@ -1102,8 +1539,8 @@ _stage_disk_geli_measure2() {
 #@end
 _stage_disk_gpt_measure2() {
         cat <<EOF
-ss=\$(diskinfo '/dev/$2' | awk '{ print \$2 }'); test "\${ss:-0}" -ge 512 || exit 1
-h=\$(mktemp) || exit 1; dd if='/dev/$2' bs="\$ss" skip=1 count=1 of="\$h" 2>/dev/null || exit 1
+ss=\$(diskinfo '/dev/$2' | awk '{ print \$2 }'); test -n "\$ss" && test "\$ss" -ge 512 || exit 1
+h=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; dd if='/dev/$2' bs="\$ss" skip=1 count=1 of="\$h" 2>/dev/null || exit 1
 test "\$(dd if="\$h" bs=1 count=8 2>/dev/null)" = "EFI PART" || exit 1
 t=\$(od -An -tu8 -j72 -N8 "\$h" | tr -d ' '); e=\$(od -An -tu4 -j80 -N4 "\$h" | tr -d ' '); z=\$(od -An -tu4 -j84 -N4 "\$h" | tr -d ' ')
 dd if="\$h" bs=1 count=92 2>/dev/null >> '$ELEBAKE_BASE/stage/$1/disks.measure/gpt'; rm -f "\$h"
@@ -1127,18 +1564,185 @@ rm -rf '$ELEBAKE_BASE/stage/$1/disks.measure'
 EOF
 }
 
-#@help ___stage_kenv_add3
+#@help __stage_kenv_add3
 # @command stage kenv add <stage> <key> <value>
-# @summary Store one loader.trust.* kenv value of the stage (dumb store, immutable: identical re-add is a no-op, a differing one is refused); 'stage loaderconf mk' writes every record into boot/loader.trust.conf, 'stage require' says which the bound actions demand. Values that are secrets (hashes) belong here only as HASHES; the medium carries this file in clear, covered by the manifest
+# @summary Store one loader.trust.* kenv value of the stage (dumb store, immutable: identical re-add is a no-op, a differing one is refused); 'stage loaderconf mk' writes every record into boot/loader.trust.conf, 'stage require' says which the bound actions demand. A key whose leaf is a secret (ELEBAKE_KENV_MASK: salts, answers) is named, not given: the last argument is then the <basename> under which 'secret add' kept it (or 'stage kenv random' makes it); the medium carries the conf in clear, covered by the manifest
 # @group   provisioning
+# @secret  the value of a secret key: .tmp/secret/<basename> (secret add) -> stage/<stage>/kenv/<key> (0600), moved by the running script; the kept file goes
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
 # @example elebake stage kenv add daily-v1 loader.trust.kernellock.rescue zfs:zcard/ROOT/rescue
 # @see     stage kenv drop
 # @see     stage require
 # @see     stage loaderconf mk
+# @see     secret add
 #@end
-___stage_kenv_add3() {
+__stage_kenv_add3() {
+        if secret_kenv "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv secret add $(sq "$1") $(sq "$2") $(sq "$3")"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv value add $(sq "$1") $(sq "$2") $(sq "$3")"
+        fi
+}
+
+#@help ___stage_kenv_value_add3
+# @command stage kenv value add <stage> <key> <value>
+# @summary The way of 'stage kenv add' for a public key: it names no secret, the stage exists; then the record is written, or found unchanged
+# @group   provisioning
+# @internal
+# @see     stage kenv add
+#@end
+___stage_kenv_value_add3() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv public $(sq "$2")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv write '$1' '$2' $(sq "$3")"
+}
+
+#@help __stage_kenv_public1
+# @command stage kenv public <key>
+# @summary The key names no secret (its leaf is none of ELEBAKE_KENV_MASK: salts, answers): a comment line, else an error line -- a secret never travels as an argument; it is named (secret add) or made where it is stored
+# @group   provisioning
+# @internal
+# @see     stage kenv add
+# @see     stage kenv secret add
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
+#@end
+__stage_kenv_public1() {
+        if secret_kenv "$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "stage kenv add: $(printf '%s' "$1" | tr -d "'") is a secret and never travels as an argument (trace, ps, history) -- secret add <basename>, then stage kenv add <stage> <key> <basename> | stage kenv random <stage> <key> <bytes>")"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'the kenv key names no secret'"
+        fi
+}
+
+#@help __stage_kenv_key_valid1
+# @command stage kenv key valid <key>
+# @summary The key is loader.trust.<gate>.<leaf> (a-z, 0-9, ., _, -): a comment line, else an error line
+# @group   provisioning
+# @internal
+# @see     stage kenv secret add
+# @see     stage kenv random
+#@end
+__stage_kenv_key_valid1() {
+        if printf '%s\n' "$1" | grep -qx 'loader\.trust\.[a-z][a-z0-9._-]*'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'kenv key $1 named'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage kenv: the key is loader.trust.<gate>.<leaf> (a-z, 0-9, ., _, -)'"
+        fi
+}
+
+#@help ___stage_kenv_secret_add3
+# @command stage kenv secret add <stage> <key> <basename>
+# @summary The way of 'stage kenv add' for a secret key (a leaf of ELEBAKE_KENV_MASK: a salt, an answer hash): the key is named, the stage exists, the secret <basename> is at hand (secret add); then the running script moves its line into the record -- or finds the record unchanged -- and the kept file goes
+# @group   provisioning
+# @internal
+# @secret  the value: .tmp/secret/<basename> -> stage/<stage>/kenv/<key> (0600), moved by the running script; the kept file is removed; 'stage loaderconf mk' writes it to boot/loader.trust.conf, which rides on the medium in clear
+# @see     stage kenv add
+# @see     secret add
+#@end
+___stage_kenv_secret_add3() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv key valid $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret exists $(sq "$3")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv secret write '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret drop '$3'"
+}
+
+#@help __stage_kenv_secret_write3
+# @command stage kenv secret write <stage> <key> <basename>
+# @summary The record is there already: rewrite to 'stage kenv secret same', else to 'stage kenv secret record'
+# @group   provisioning
+# @internal
+# @see     stage kenv secret add
+#@end
+__stage_kenv_secret_write3() {
+        if test -f "$ELEBAKE_BASE/stage/$1/kenv/$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv secret same '$1' '$2' '$3'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv secret record '$1' '$2' '$3'"
+        fi
+}
+
+#@help _stage_kenv_secret_same3
+# @command stage kenv secret same <stage> <key> <basename>
+# @summary Act terminal: the script that compares the line of the kept secret with the record -- identical is a note (unchanged), different an error and exit 1 (immutable, drop first). The lines stay in the script
+# @group   provisioning
+# @internal
+# @secret  the value: read by the running script from .tmp/secret/<basename> and from the record, compared there, printed nowhere
+# @see     stage kenv secret add
+#@end
+_stage_kenv_secret_same3() {
+        cat <<EOF
+a=""; b=""; IFS= read -r a < '$ELEBAKE_BASE/.tmp/secret/$3' || :; IFS= read -r b < '$ELEBAKE_BASE/stage/$1/kenv/$2' || :
+if [ -n "\$a" ] && [ "\$a" = "\$b" ]; then unset a b; printf '%s\\n' '# kenv $2 of $1 already recorded (unchanged)' >&2
+else unset a b; printf '# Error: %s\\n' 'stage kenv add: $2 of $1 exists with a different value (immutable; stage kenv drop first)' >&2; exit 1; fi
+EOF
+}
+
+#@help _stage_kenv_secret_record3
+# @command stage kenv secret record <stage> <key> <basename>
+# @summary Act terminal: the script that reads the line of the kept secret, checks that it fits one loader.conf line (not empty, no double quotes, no backslashes) and writes it as kenv/<key> of the stage, directory 0700, file 0600 (umask 077 before the write); a line that does not fit is an error and exit 1, nothing written
+# @group   provisioning
+# @internal
+# @secret  the value: .tmp/secret/<basename> -> stage/<stage>/kenv/<key>, by the running script (shell builtins only: no process sees it as an argument)
+# @see     stage kenv secret add
+#@end
+_stage_kenv_secret_record3() {
+        cat <<EOF
+umask 077
+l=""; IFS= read -r l < '$ELEBAKE_BASE/.tmp/secret/$3' || :
+case "\$l" in ''|*[\\"\\\\]*) unset l; printf '# Error: %s\\n' 'stage kenv add: the secret $3 must be one loader.conf value (not empty, no double quotes, no backslashes)' >&2; exit 1 ;; esac
+$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/kenv' && $MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/stage/$1/kenv' && printf '%s\\n' "\$l" > '$ELEBAKE_BASE/stage/$1/kenv/$2' && $MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/stage/$1/kenv/$2' || { unset l; printf '# Error: %s\\n' 'stage kenv add: cannot write $2 of $1' >&2; exit 1; }
+unset l; printf '%s\\n' '# kenv $2 of $1 recorded (stage loaderconf mk writes it)' >&2
+EOF
+}
+
+#@help ___stage_kenv_random3
+# @command stage kenv random <stage> <key> <bytes>
+# @summary Make a secret where it is stored: <bytes> random bytes (8..64) from openssl rand, as hex, become the kenv record <key> of the stage -- written by the running script straight into the record. Nobody types the value and no command line, trace or history carries it. For the salt of the sentinel answers: loader.trust.<loader-gate>.salt. Immutable: an existing record is refused (drop first)
+# @group   provisioning
+# @secret  the value: made by the running script (openssl rand) -> stage/<stage>/kenv/<key> (0600); 'stage loaderconf mk' writes it to boot/loader.trust.conf, which rides on the medium in clear
+# @example elebake stage kenv random daily-v1 loader.trust.kernellock.salt 16
+# @see     stage kenv secret add
+# @see     answer add
+#@end
+___stage_kenv_random3() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv key valid $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret random bytes valid $(sq "$3")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv absent '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv random record '$1' '$2' '$3'"
+}
+
+#@help __stage_kenv_absent2
+# @command stage kenv absent <stage> <key>
+# @summary The stage has no such kenv record yet: a comment line, else an error line (immutable; drop first)
+# @group   provisioning
+# @internal
+# @see     stage kenv random
+#@end
+__stage_kenv_absent2() {
+        if test -e "$ELEBAKE_BASE/stage/$1/kenv/$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage kenv: $2 of $1 exists (immutable; stage kenv drop first)'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no kenv $2 of $1 yet'"
+        fi
+}
+
+#@help _stage_kenv_random_record3
+# @command stage kenv random record <stage> <key> <bytes>
+# @summary Act terminal: the script that writes the hex of the random bytes as kenv/<key> of the stage, directory 0700, file 0600 (umask 077 before the write); a failed openssl is an error and exit 1, the record removed
+# @group   provisioning
+# @internal
+# @secret  the value: openssl rand -> shell builtin printf -> the record; no argument, no output
+# @see     stage kenv random
+#@end
+_stage_kenv_random_record3() {
+        cat <<EOF
+umask 077
+$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/kenv' && $MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/stage/$1/kenv' || exit 1
+v=\$(openssl rand -hex '$3') && [ "\${#v}" -eq "\$(($3 * 2))" ] && printf '%s\\n' "\$v" > '$ELEBAKE_BASE/stage/$1/kenv/$2' && $MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/stage/$1/kenv/$2' || { unset v; rm -f '$ELEBAKE_BASE/stage/$1/kenv/$2'; printf '# Error: %s\\n' 'stage kenv random: no random bytes for $2 of $1 -- nothing recorded' >&2; exit 1; }
+unset v; printf '%s\\n' '# kenv $2 of $1: $3 random bytes recorded (stage loaderconf mk writes it)' >&2
+EOF
 }
 
 #@help __stage_kenv_write3
@@ -1211,61 +1815,34 @@ _stage_kenv_record3() {
 #@end
 ___stage_baseline_prompt2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline prompt name valid '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline name valid '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline exists '$1' LOADER_TRUST_RECORD_SALT"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline prompt read '$1' '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline prompt store '$1' '$2'"
-}
-
-#@help __stage_baseline_prompt_name_valid1
-# @command stage baseline prompt name valid <MACRO>
-# @summary The macro is LOADER_TRUST_<NAME> (A-Z, 0-9, _): a comment line, else an error line
-# @group   provisioning
-# @internal
-# @see     stage baseline prompt
-#@end
-__stage_baseline_prompt_name_valid1() {
-        if printf '%s\n' "$1" | grep -qx 'LOADER_TRUST_[A-Z0-9_]*'; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'baseline macro $1 named'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline prompt: macro must be LOADER_TRUST_<NAME>: $1'"
-        fi
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline secret add '$1' '$2' string 'prompt-$1-$2'"
 }
 
 #@help _stage_baseline_prompt_read2
 # @command stage baseline prompt read <stage> <MACRO>
-# @summary Act terminal: the script that reads the word twice on /dev/tty with echo off, refuses empty or differing entries, derives PBKDF2-HMAC-SHA512 (openssl enc -pbkdf2 -md sha512, 100000 rounds, the salt the first eight bytes of the stage's record salt; the loader's pkcs5v2 is GELI's, SHA512) and writes the 64 hex of the key to .tmp/prompt/<stage>-<MACRO> of the database -- the word never leaves the script
+# @summary Act terminal: the script that reads the word twice on /dev/tty with echo off, refuses empty or differing entries, derives PBKDF2-HMAC-SHA512 (openssl enc -pbkdf2 -md sha512, 100000 rounds, the salt the first eight bytes of the stage's record salt, read by the script from the record; the loader's pkcs5v2 is GELI's, SHA512) and writes the 64 hex digits of the key to .tmp/secret/prompt-<stage>-<MACRO> of the database (0600) -- the word never leaves the script, the key never leaves the file
 # @group   provisioning
 # @internal
+# @secret  the word: /dev/tty -> the running script -> openssl on stdin; gone with the script
+# @secret  the key (a hash of the word): openssl -> .tmp/secret/prompt-<stage>-<MACRO> (0600) -> the record, by name (stage baseline secret add)
+# @secret  the salt: read by the running script from the record; its first eight bytes are an argument of openssl (-S) while it runs -- visible in ps(1) to this user and root for that moment, in no trace
 # @see     stage baseline prompt
 #@end
 _stage_baseline_prompt_read2() {
-        local salt=""
-        salt=$(awk '{ print $2 }' "$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_RECORD_SALT" 2>/dev/null | head -c 8 | od -An -tx1 | tr -d ' \n')
-        test -n "$salt" || { printf '%s\n' "printf '# Error: %s\\n' 'stage baseline prompt: no record salt in stage $1 (stage baseline add $1 LOADER_TRUST_RECORD_SALT string <32 hex>)' >&2; exit 1"; return; }
         cat <<EOF
 { : < /dev/tty; } 2>/dev/null || { printf '# Error: %s\\n' 'stage baseline prompt: needs a terminal to read the word hidden' >&2; exit 1; }
+umask 077
+s=""; x=""; read -r x s < '$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_RECORD_SALT' || :
+s=\$(printf '%s' "\$s" | head -c 8 | od -An -tx1 | tr -d ' \\n')
+[ -n "\$s" ] || { unset s x; printf '# Error: %s\\n' 'stage baseline prompt: no record salt in stage $1 (stage baseline random $1 LOADER_TRUST_RECORD_SALT 16)' >&2; exit 1; }
 printf '%s for $1 (hidden): ' '$2' > /dev/tty; stty -echo < /dev/tty; IFS= read -r a < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty
 printf 'Again: ' > /dev/tty; stty -echo < /dev/tty; IFS= read -r b < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty
-[ -n "\$a" ] && [ "\$a" = "\$b" ] || { unset a b; printf '# Error: %s\\n' 'stage baseline prompt: the two entries differ or are empty -- nothing done' >&2; exit 1; }
-mkdir -p '$ELEBAKE_BASE/.tmp/prompt' && chmod 0700 '$ELEBAKE_BASE/.tmp/prompt' && printf '%s' "\$a" | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -md sha512 -S '$salt' -pass stdin -P | sed -n 's/^key=//p' | tr 'A-F' 'a-f' > '$ELEBAKE_BASE/.tmp/prompt/$1-$2' && chmod 0600 '$ELEBAKE_BASE/.tmp/prompt/$1-$2'; unset a b
+[ -n "\$a" ] && [ "\$a" = "\$b" ] || { unset a b s x; printf '# Error: %s\\n' 'stage baseline prompt: the two entries differ or are empty -- nothing done' >&2; exit 1; }
+mkdir -p '$ELEBAKE_BASE/.tmp/secret' && chmod 0700 '$ELEBAKE_BASE/.tmp/secret' && { printf '%s' "\$a" | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -md sha512 -S "\$s" -pass stdin -P | sed -n 's/^key=//p' | tr 'A-F' 'a-f'; } > '$ELEBAKE_BASE/.tmp/secret/prompt-$1-$2'; unset a b s x
 EOF
-}
-
-#@help __stage_baseline_prompt_store2
-# @command stage baseline prompt store <stage> <MACRO>
-# @summary The hash file .tmp/prompt/<stage>-<MACRO> the read script left is there: rewrite to 'stage baseline add <stage> <MACRO> string <hash>' and remove the file, else an error line
-# @group   provisioning
-# @internal
-# @see     stage baseline prompt
-#@end
-__stage_baseline_prompt_store2() {
-        local hash=""
-        hash=$(sed -n 1p "$ELEBAKE_BASE/.tmp/prompt/$1-$2" 2>/dev/null); rm -f "$ELEBAKE_BASE/.tmp/prompt/$1-$2"
-        if printf '%s\n' "$hash" | grep -qx '[0-9a-f]\{64\}'; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add '$1' '$2' string '$hash'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage baseline prompt: no hash for $1 $2 (the read script left none)'"
-        fi
 }
 
 #@help ___stage_kenv_drop2
@@ -1335,23 +1912,35 @@ ___stage_kenv_show2() {
 
 #@help _stage_kenv_render_show2
 # @command stage kenv render show <stage> <key>
-# @summary Print one conf value as its loader.conf line, prefixed
+# @summary Print one conf value as its loader.conf line, prefixed; the value of a secret (a leaf of ELEBAKE_KENV_MASK) is not read and shows as <redacted>
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
 # @group   provisioning
 # @internal
 # @see     stage kenv show
 #@end
 _stage_kenv_render_show2() {
-        printf '# %s="%s"\n' "$2" "$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/$2" 2>/dev/null)"
+        if secret_kenv "$2"; then
+                printf '# %s="<redacted>"\n' "$2"
+        else
+                printf '# %s="%s"\n' "$2" "$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/$2" 2>/dev/null)"
+        fi
 }
 
-#@help ___stage_dump_kenv1
-# @internal dump block (cat-pinned): one 'stage kenv add' replay per record
+#@help ___stage_dump_kenv2
+# @internal dump block (cat-pinned): one 'stage kenv add' replay per record; a secret (a leaf of ELEBAKE_KENV_MASK) is not read: its record travels as a file of the bundle, one 'stage import <as> kenv <path>'; read from <stage>, written for the stage name <as>
+# @secret  the value of a secret kenv record: not read; record file -> bundle -> record file, by path
+# @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
 #@end
-___stage_dump_kenv1() {
-        local f=""
+___stage_dump_kenv2() {
+        local f="" declared=no
         for f in "$ELEBAKE_BASE/stage/$1"/kenv/*; do
                 [ -f "$f" ] || continue
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add '$1' '${f##*/}' $(sq "$(sed -n 1p "$f" 2>/dev/null)")"
+                test "$declared" = yes || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'kenv'"
+                declared=yes
+                secret_kenv "${f##*/}" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'kenv' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/kenv/${f##*/}\""
+                secret_kenv "${f##*/}" && continue
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add '$2' '${f##*/}' $(sq "$(sed -n 1p "$f" 2>/dev/null)")"
         done
 }
 
@@ -1390,19 +1979,55 @@ __stage_kenv_learn_valid2() {
 
 #@help __stage_kenv_learn_read3
 # @command stage kenv learn read <stage> <key> <kenv-variable>
-# @summary The variable, as stage kenv fetch left it in the scratch, has a value that fits a loader.conf line (no quotes, backslashes, newlines): rewrite to 'stage kenv add <stage> <key> <value>', else an error line (boot the provisioned loader here first)
+# @summary The variable, as stage kenv fetch left it in the scratch, has a value that fits a loader.conf line (no quotes, backslashes, newlines): rewrite to 'stage kenv add <stage> <key> <value>', else an error line (boot the provisioned loader here first); a secret (key or variable with a leaf of ELEBAKE_KENV_MASK) is not read: rewrite to 'stage kenv learn secret', which takes the scratch on by name
 # @group   provisioning
 # @internal
+# @secret  the value of a secret variable: kenv -> stage/<stage>/kenv.fetched (0600) -> .tmp/secret/kenv-fetched-<stage> -> the record
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
 # @see     stage kenv learn
 #@end
 __stage_kenv_learn_read3() {
         local value=""
+        if secret_kenv "$2" || secret_kenv "$3"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv learn secret '$1' '$2'"
+                return
+        fi
         value=$(cat "$ELEBAKE_BASE/stage/$1/kenv.fetched" 2>/dev/null)
         if test -n "$value" && ! printf '%s' "$value" | grep -q '["\\]' && test "$(printf '%s' "$value" | wc -l | tr -d ' ')" -eq 0; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add '$1' '$2' $(sq "$value")"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage kenv learn: $3 has no value in this kenv (boot the provisioned loader here first; stage kenv fetch reads it as root)'"
         fi
+}
+
+#@help ___stage_kenv_learn_secret2
+# @command stage kenv learn secret <stage> <key>
+# @summary The way of 'stage kenv learn' for a secret: the fetched value becomes the kept secret kenv-fetched-<stage>, then 'stage kenv secret add' moves it into the record
+# @group   provisioning
+# @internal
+# @secret  the value: stage/<stage>/kenv.fetched (0600) -> .tmp/secret/kenv-fetched-<stage> (0600) -> stage/<stage>/kenv/<key> (0600), by the running scripts
+# @see     stage kenv learn
+#@end
+___stage_kenv_learn_secret2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv learn stash '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv secret add '$1' '$2' 'kenv-fetched-$1'"
+}
+
+#@help _stage_kenv_learn_stash1
+# @command stage kenv learn stash <stage>
+# @summary Act terminal: the script that makes the first line of the fetched value (stage/<stage>/kenv.fetched) the kept secret .tmp/secret/kenv-fetched-<stage> (directory 0700, file 0600: umask 077 before the write)
+# @group   provisioning
+# @internal
+# @secret  the value: stage/<stage>/kenv.fetched -> .tmp/secret/kenv-fetched-<stage>, read and written by shell builtins of the running script
+# @see     stage kenv learn secret
+#@end
+_stage_kenv_learn_stash1() {
+        cat <<EOF
+umask 077
+l=""; IFS= read -r l < '$ELEBAKE_BASE/stage/$1/kenv.fetched' || :
+mkdir -p '$ELEBAKE_BASE/.tmp/secret' && chmod 0700 '$ELEBAKE_BASE/.tmp/secret' && printf '%s\\n' "\$l" > '$ELEBAKE_BASE/.tmp/secret/kenv-fetched-$1' || { unset l; printf '# Error: %s\\n' 'stage kenv learn: cannot keep the fetched value' >&2; exit 1; }
+unset l
+EOF
 }
 
 #@help _stage_kenv_fetch2
@@ -1497,7 +2122,7 @@ ___stage_keys_claim3() {
         if test "$type" = key; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv demand '$1' '$2' 'claim $3' '$value'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'claim $3 of gate $2 reads no kenv value (expectation $exp is ${type:-absent}, not key)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'claim $3 of gate $2 reads no kenv value (expectation $exp is $(optional_get_or_else type 'absent'), not key)'"
         fi
 }
 
@@ -1608,14 +2233,15 @@ ___stage_action_leafs4() {
 
 #@help __stage_kenv_demand4
 # @command stage kenv demand <stage> <gate> <action> <leaf>
-# @summary The stage has a kenv record for loader.trust.<gate>.<leaf>: a note with the value, else a note MISSING with the remedy
+# @summary The stage has a kenv record for loader.trust.<gate>.<leaf>: a note with the value (a secret, a leaf of ELEBAKE_KENV_MASK, is not read: <redacted>), else a note MISSING with the remedy
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
 # @group   provisioning
 # @internal
 # @see     stage action leafs
 #@end
 __stage_kenv_demand4() {
-        local value=""
-        value=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.$4" 2>/dev/null)
+        local value='<redacted>'
+        secret_kenv "loader.trust.$2.$4" || value=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.$4" 2>/dev/null)
         if test -f "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.$4"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log $(sq "  loader.trust.$2.$4  ($3)  = $value")"
         else
@@ -1646,14 +2272,14 @@ ___stage_boot_leafs2() {
 
 #@help __stage_kenv_boot_demand3
 # @command stage kenv boot demand <stage> <key> <required|optional>
-# @summary The stage has a kenv record for the boot leaf: a note with the value; else MISSING with the remedy for a required one, 'absent, the code default applies' for an optional one
+# @summary The stage has a kenv record for the boot leaf: a note with the value (a secret is not read: <redacted>); else MISSING with the remedy for a required one, 'absent, the code default applies' for an optional one
 # @group   provisioning
 # @internal
 # @see     stage boot leafs
 #@end
 __stage_kenv_boot_demand3() {
-        local value=""
-        value=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/$2" 2>/dev/null)
+        local value='<redacted>'
+        secret_kenv "$2" || value=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/$2" 2>/dev/null)
         if test -f "$ELEBAKE_BASE/stage/$1/kenv/$2"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log $(sq "  $2  (boot)  = $value")"
         elif test "$3" = optional; then
@@ -1739,7 +2365,7 @@ __stage_kenv_mask_valid0() {
         if printf '%s\n' "$ELEBAKE_KENV_MASK" | grep -qx -e '-' -e '[a-z][a-z0-9_.]*\( [a-z][a-z0-9_.]*\)*'; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment $(sq "kenv mask: $ELEBAKE_KENV_MASK")"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "ELEBAKE_KENV_MASK: words of lower-case letters, digits, _ and . with one space between, or - for none: ${ELEBAKE_KENV_MASK:-}")"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "ELEBAKE_KENV_MASK: words of lower-case letters, digits, _ and . with one space between, or - for none: $ELEBAKE_KENV_MASK")"
         fi
 }
 
@@ -1790,17 +2416,22 @@ __stage_loaderconf_exists1() {
 
 #@help _stage_loaderconf_compare1
 # @command stage loaderconf compare <stage>
-# @summary Act terminal: the script that renders the records to a temporary file and compares it with boot/loader.trust.conf (agreement one line, drift as a diff: - medium, + database); the mask line as stage loaderconf write renders it
+# @summary Act terminal: the script that renders the records to a temporary file and compares it with boot/loader.trust.conf (agreement one line, drift as a diff: - medium, + database; the value of a secret, a leaf of ELEBAKE_KENV_MASK, shows as <redacted>); the mask line as stage loaderconf write renders it
+# @secret  the values: records -> a mktemp file (0600, removed) -> cmp/diff; a differing secret line is printed without its value
 # @group   provisioning
 # @internal
 # @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that leave the kenv once earlboot has read them
 # @see     stage loaderconf check
 #@end
 _stage_loaderconf_compare1() {
+        local leaf="" mask=""
+        for leaf in ${ELEBAKE_KENV_MASK#-}; do
+                mask="$mask -e 's/^\\([<>] loader\\.trust\\..*\\.$(printf '%s' "$leaf" | sed 's/\./\\./g')\\)=.*/\\1=\"<redacted>\"/'"
+        done
         cat <<EOF
-t=\$(mktemp) || exit 1
+t=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1
 { printf '# generated by elebake stage loaderconf mk -- do not edit\\n'; $(case "$ELEBAKE_KENV_MASK" in -) ;; *) printf "printf 'elvboot.kenv.mask=\"%%s\"\\\\n' %s; " "$(sq "$ELEBAKE_KENV_MASK")" ;; esac)for f in '$ELEBAKE_BASE/stage/$1'/kenv/*; do test -f "\$f" && printf '%s="%s"\\n' "\${f##*/}" "\$(sed -n 1p "\$f")"; done; } > "\$t"
-if cmp -s "\$t" '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf'; then printf '# loaderconf of %s: agrees with the records\\n' '$1'; else printf '# loaderconf DRIFT of %s (- medium, + database):\\n' '$1'; diff '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf' "\$t" | sed 's/^/#   /'; fi
+if cmp -s "\$t" '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf'; then printf '# loaderconf of %s: agrees with the records\\n' '$1'; else printf '# loaderconf DRIFT of %s (- medium, + database):\\n' '$1'; diff '$ELEBAKE_BASE/stage/$1/boot/loader.trust.conf' "\$t" | sed$mask -e 's/^/#   /'; fi
 rm -f "\$t"
 EOF
 }

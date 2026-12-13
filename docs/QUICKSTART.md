@@ -26,6 +26,7 @@ Without it the catalogs are empty and no foundation can be built:
 git clone -b elvboot-15.1 https://github.com/johannes-bruegmann/freebsd-src.git ~/git/freebsd-src
 ./elebake.sh setenv ELEBAKE_FREEBSD_SRC ~/git/freebsd-src
 ./elebake.sh freebsd prerequisites          # git, make, clang, and the repo
+./elebake.sh setenv ELEBAKE_MAKEARGS 'WITH_BEARSSL=yes WITHOUT_LOADER_IA32=yes'   # required, see README "Build options"; or the same two lines in /etc/src.conf
 ```
 
 ## 1. Keys (records hold paths/URIs only — material stays in place)

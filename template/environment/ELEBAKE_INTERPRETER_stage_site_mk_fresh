@@ -1,0 +1,3 @@
+sh
+# Act terminal: makes site.mk.new empty and readable by its owner only; sh so it acts.
+# @see ELEBAKE_INTERPRETER_stage_baseline_record

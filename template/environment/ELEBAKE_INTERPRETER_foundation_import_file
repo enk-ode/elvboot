@@ -1,0 +1,3 @@
+sh
+# Act terminal behind 'foundation import <family> <absfile>': moves the record of a secret expectation from the bundle into the arsenal, by path; sh so a restore's replay takes effect.
+# @see ELEBAKE_INTERPRETER_stage_import_file

@@ -220,6 +220,20 @@ $ ./elebake.sh freebsd prerequisites
 # freebsd prerequisites ok (checked at generation time): git make clang; src: /home/brj/git/freebsd-src
 ```
 
+The build  options belong  to the same  step.  elebake passes  none of  its own;
+make(1) reads `ELEBAKE_MAKEARGS` and the machine's `/etc/src.conf`. Two are
+required for the loader of this branch -- without the first `stage build` stops
+in `measurement.c` (*undeclared function 've_verifying_get'*), without the second
+in `efi/libefi32` (*'stdint.h' file not found*: the 32-bit EFI loader is on by
+default, the curated component list has no `libsa32`):
+
+```
+$ ./elebake.sh setenv ELEBAKE_MAKEARGS 'WITH_BEARSSL=yes WITHOUT_LOADER_IA32=yes -j 8'
+```
+
+On the machine  of this tutorial  the two  options stood in  `/etc/src.conf` for
+months and nowhere in the records: the first build on a second machine failed.
+
 > **A find  of this manual  pass.** The second  call was originally  SILENT: the
 > success line was emitted as a bare `#` comment, which the sh pin executes as a
 > no-op —  swallowed. Checks  may be  silent on success;  a REPORT  command must
@@ -901,7 +915,7 @@ stage names the SET a claim measures.
 
 ```
 elebake stage inventory import daily-v1        # root's per-boot lists into the stage
-elebake stage inventory show daily-v1 efivars  # side by side: size, attrs, boots, same|MOVES, in the set, digests
+elebake stage inventory show daily-v1 efivars  # side by side: size, attrs, boots, same|MOVES|ATTRS, in the set, digests
 elebake stage inventory add daily-v1 efivars 8be4df61/BootOrder
 elebake stage inventory add daily-v1 acpi FACP/ARL
 elebake stage inventory list daily-v1 acpi
@@ -1081,7 +1095,7 @@ The rollout, three boots of card b:
 
 Two findings the cards taught, decided on the same day: PcrBank hashed PCR 0
 to 7, and PCR 5 measures the GPT of the boot disk, so two cards of unequal
-size never agree; the claim now takes `loader.trust.kernellock.pcr.require`
+size never agree; the claim now takes `loader.trust.pcr.require`
 (`0,1,2,3,4,6,7` here). And the chain on the medium is one chain for all
 media: a boot from the reserve card leaves the daily card behind, and that
 deviation is not healed silently -- it asks for an informed decision, the
@@ -1598,11 +1612,16 @@ Six witnesses, each from a different root of trust, none presupposed:
 4. **Outside the machine**: the receipt lines (`stage witness show`,
    `elvboot witness`) on paper beside the rescue passphrase and in the
    public commit -- the one witness that answers the question of time.
-5. **The whole card**: `stage witness measure full` hashes the entire disk
-   the witness lives on -- GPT, every partition, the free space after the
-   last one (the cards are grown to their end first, workflow card-grow,
-   so no unallocated space remains). The loader never reads it; the
-   report and the owner on suspicion do.
+5. **The whole card**: `stage witness measure full` hashes the witness's
+   partition from its first sector to its last and the free space after
+   the last partition of its disk (the cards are grown to their end first,
+   workflow card-grow, so no unallocated space remains). The ESP and the
+   boot pool partition are not in this digest: the loader appends to
+   `EFI/elvboot/chain` at every boot, so a receipt over the ESP would be
+   stale after one boot, and at rest nothing covers the two; when they
+   are read, the signature on the loader and the manifest do. The
+   partition table has its own receipt (item 6). The loader never reads
+   the whole-card receipt; the report and the owner on suspicion do.
 6. **The partition table of each card** (`<name>.gpt`, taken with the
    labels): the cards differ in size and carry their own tables, so each
    is a witness of its own (`WitnessTables`), not a term in

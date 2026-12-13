@@ -70,24 +70,6 @@
 #@end
 
 #@help
-# @defgroup workflow  Workflows
-# @order   65
-#   The recurring sequences of commands, as text to read and to type after:
-#   rebuild, pcr-learn, kenv-change, baseline-relearn, inventory-drop,
-#   policy-change, tpm-seal, halt-relearn, duress-reseal, restore
-#   (template/workflow/*.md).
-#@end
-
-#@help
-# @defgroup workflow  Workflows
-# @order   65
-#   The recurring sequences of commands, as text to read and to type after:
-#   rebuild, pcr-learn, kenv-change, baseline-relearn, inventory-drop,
-#   policy-change, tpm-seal, halt-relearn, duress-reseal, restore
-#   (template/workflow/*.md).
-#@end
-
-#@help
 # @defgroup deploy  Medium
 # @order   70
 #   The physical boot medium: bind it, back up its loader, swap, roll back.
@@ -95,21 +77,28 @@
 
 #@help
 # @defgroup diagnostics  Diagnostics
-# @defgroup foundation  Trust foundation (catalogs and, soon, claims/gates/policies)
 # @order   80
 #   Toolchain readiness checks; each backend answers for itself.
 #@end
 
 #@help
+# @defgroup foundation  Trust foundation
+# @order   85
+#   The catalogs of the trust foundation: macros, claims, gates, policies
+#   and expectations, and what is rendered from them.
+#@end
+
+#@help
 # @topic Inspect-by-default
 # @group setup
-#   Pipeline commands PRINT their shell: review, then append '| sh' to run
-#   ('| sudo sh' where the ESP or root-only keys are involved). Bookkeeping
-#   (add/bind/setenv/filter) is pinned to sh and acts directly.
-#   Experienced users may flip the safety default so EVERY terminal acts:
-#   elebake setenv ELEBAKE_TERMINAL_INTERPRETER sh
-#   (inspect any single command via setintp <family> cat, or per run
-#   under an explicit interpreter).
+#   Every anchor runs under a pin. The profile pins what acts to sh (sudo
+#   sh where the ESP, root-only keys or the kernel are involved) and what
+#   reports to cat; the class default ELEBAKE_TERMINAL_INTERPRETER=cat
+#   catches a terminal without a pin, so it prints instead of acting. A
+#   command therefore acts when typed; to see first what it would do, pin
+#   it to cat for the moment:
+#   elebake setintp stage_sign_key_bind cat
+#   elebake unsetintp stage_sign_key_bind    (the profile's pin again)
 #@end
 
 # --- Completion sources: where a usage placeholder takes its candidates ------
@@ -124,6 +113,11 @@
 
 #@help
 # @defcompletion stage         stage
+# @defcompletion as            none
+# @defcompletion basename      none
+# @defcompletion bytes         none
+# @defcompletion family        none
+# @defcompletion format        none
 # @defcompletion medium        medium
 # @defcompletion key           key
 # @defcompletion backend       backend
@@ -247,7 +241,8 @@ help_source_files() {
 # manpage). Honours ELEBAKE_DISPLAY_ANSI. Pure read of the doc-blocks.
 
 help_render() {
-        local mode="$1" target="${2:-}"
+        local mode="$1" target=""
+        [ $# -lt 2 ] || target=$2
         local ch="" cc="" cg="" cr=""
         if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
                 ch="$COLOR_BLUE"; cc="$COLOR_CYAN"; cg="$COLOR_GRAY"; cr="$COLOR_RESET"
@@ -297,7 +292,7 @@ _help1() {
 
 #@help _help_environment0
 # @command help environment
-# @summary The concept topic: the environment system and the safety-first design (interpreters, pins, the three-layer cascade, profiles, logs) -- template/manual/topic-environment.md
+# @summary The concept topic: the environment system and the safety-first design (interpreters, pins, unset and empty variables, where a variable lives, profiles, logs) -- template/manual/topic-environment.md
 # @group   setup
 # @env     ELEBAKE_TEMPLATE_DIR  where the topic text lives
 # @example elebake help environment
@@ -461,7 +456,7 @@ _help_manual_commands0() {
 # @see     help manual
 #@end
 _help_manual_environment0() {
-        local f v sm stem own
+        local f v sm stem own name
         printf '%s\n' "# ENVIRONMENT" ""
         printf '%s\n' "All configuration lives in \`ELEBAKE_*\` variables, layered as \`.env/local\` (override, written by \`setenv\`), \`.env/default\` (the installed profile) and the shipped templates. Interpreter pins \`ELEBAKE_INTERPRETER_<function>\` decide per function whether emitted shell is displayed or executed: arity-specific before arity-agnostic before the class default (\`ELEBAKE_TERMINAL_INTERPRETER\`, default \`cat\`). Every variable answers \`elebake help env <VAR>\`." ""
         for f in "$ELEBAKE_TEMPLATE_DIR"/environment/ELEBAKE_*; do
@@ -472,7 +467,8 @@ _help_manual_environment0() {
                         ELEBAKE_INTERPRETER_*)
                                 stem=${v#ELEBAKE_INTERPRETER_}
                                 case "$stem" in *[!A-Za-z0-9_]*) continue ;; esac
-                                eval "own=\${ANCHOR_STEM_${stem}:-}\${ANCHOR_STEM_${stem%[0-9]}:-}"
+                                own=""
+                                for name in "ANCHOR_STEM_$stem" "ANCHOR_STEM_${stem%[0-9]}"; do ! variable_is_set "$name" || eval "own=\"\$own\$$name\""; done
                                 [ -n "$own" ] || continue ;;
                 esac
                 sm=$(sed -n 's/^#[ \t]*@summary[ \t]*//p' "$f" | head -n1)
@@ -528,7 +524,7 @@ complete_values() {
         files) echo "@files" ;;
         dirs)  echo "@dirs" ;;
         stage)  ls "$base/stage" 2>/dev/null ;;
-        medium) [ -n "${2:-}" ] && ls "$base/stage/$2/media" 2>/dev/null ;;
+        medium) [ $# -ge 2 ] && [ -n "$2" ] && ls "$base/stage/$2/media" 2>/dev/null ;;
         backend)
                 for d in "$base"/*/; do
                         d=${d%/}; d=${d##*/}

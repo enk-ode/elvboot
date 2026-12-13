@@ -1,0 +1,2 @@
+sh
+# Act terminal of 'stage tpm seal' and 'stage tpm probe' (role code): kenv of this boot, as the user.

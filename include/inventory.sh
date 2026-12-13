@@ -58,7 +58,7 @@ EOF
 
 #@help ___stage_inventory_show2
 # @command stage inventory show <stage> <kind>
-# @summary Lay the imported records side by side for one kind (acpi | efivars | images): per item its identity, size, for efivars the attributes in words, in how many boots it appeared, whether every boot saw the same digest (same) or not (MOVES), whether it is in the set (+), and the digest of each boot, oldest first. What moves is what the firmware rewrites: leave it out of the set
+# @summary Lay the imported records side by side for one kind (acpi | efivars | images): per item its identity, size, for efivars the attributes in words, in how many boots it appeared, whether every boot saw the same digest (same) or not (MOVES) or, for efivars, the same value under changed attributes (ATTRS), whether it is in the set (+), and the digest of each boot, oldest first. What moves is what the firmware rewrites: leave it out of the set
 # @group   provisioning
 # @example elebake stage inventory show daily-v1 efivars
 # @see     stage inventory import
@@ -104,7 +104,7 @@ _stage_inventory_show_head2() {
 
 #@help _stage_inventory_show_rows2
 # @command stage inventory show rows <stage> <kind>
-# @summary Text terminal: one row per item over inventory/records/* of the stage for one kind, sorted by identity (identity, size, attributes for efivars in words, boots seen/records, same or MOVES, + when in the set, the digests oldest .. newest) -- template/awk/inventory-rows.awk
+# @summary Text terminal: one row per item over inventory/records/* of the stage for one kind, sorted by identity (identity, size, attributes for efivars in words, boots seen/records, same, MOVES or ATTRS, + when in the set, the digests oldest .. newest) -- template/awk/inventory-rows.awk
 # @env     ELEBAKE_TEMPLATE_DIR  the template directory (awk programs, tables)
 # @group   provisioning
 # @internal
@@ -118,7 +118,7 @@ _stage_inventory_show_rows2() {
 
 #@help ___stage_inventory_add3
 # @command stage inventory add <stage> <kind> <entry>
-# @summary Take one item into the set of a kind: the stage exists, the kind is acpi, efivars or images, the entry has the identity form (<a>/<b>, letters, digits, _ . -), the newest imported record lists it (the loader saw it -- stage inventory import first), then it is appended to inventory/<kind> unless already there. The set is what AcpiTables / EfiVariables measure; after a change: stage site mk, build, boot, then learn the digest
+# @summary Take one item into the set of a kind: the stage exists, the kind is acpi, efivars or images, the entry has the identity form (<a>/<b>, letters, digits, _ . -; ~<n> behind it for an identity the firmware shows more than once), the newest imported record lists it (the loader saw it -- stage inventory import first), then it is appended to inventory/<kind> unless already there. The set is what AcpiTables / EfiVariables measure; after a change: stage site mk, build, boot, then learn the digest
 # @group   provisioning
 # @example elebake stage inventory add daily-v1 efivars 8be4df61/BootOrder
 # @see     stage inventory show
@@ -134,16 +134,17 @@ ___stage_inventory_add3() {
 
 #@help __stage_inventory_entry_valid1
 # @command stage inventory entry valid <entry>
-# @summary The entry is an identity as the loader lists them, <a>/<b> of letters, digits, _ . and - (no comma, no blank, no colon): a comment line, else an error line
+# @summary The entry is an identity as the loader lists them, <a>/<b> of letters, digits, _ . and - (no comma, no blank, no colon), with the ordinal ~<n> behind it when the firmware shows the identity more than once (fv/4ac99a7c~2) -- the form template/awk/inventory-identity.awk defines: a comment line, else an error line
+# @env     ELEBAKE_TEMPLATE_DIR  the template directory (awk programs, tables)
 # @group   provisioning
 # @internal
 # @see     stage inventory add
 #@end
 __stage_inventory_entry_valid1() {
-        if printf '%s\n' "$1" | grep -qx '[A-Za-z0-9_.-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-][A-Za-z0-9_.-]*'; then
+        if test -n "$1" && test "$(printf '%s\n' "$1" | awk -f "$ELEBAKE_TEMPLATE_DIR/awk/inventory-identity.awk")" = "$1"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'inventory entry $1 has the identity form'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage inventory add: an entry is <a>/<b> of letters, digits, _ . and - (as stage inventory show lists them), not: $1'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage inventory add: an entry is <a>/<b> of letters, digits, _ . and -, with ~<n> behind it for a repeated identity (as stage inventory show lists them), not: $1'"
         fi
 }
 
@@ -196,7 +197,7 @@ _stage_inventory_entry_append3() {
 
 #@help ___stage_inventory_adopt2
 # @command stage inventory adopt <stage> <kind>
-# @summary Take into the set every item that every imported record lists with the same digest -- what held across all boots -- one 'stage inventory add' per item: the stage exists, the kind is valid, at least two records are imported (one boot proves nothing), then the stable entries (stage inventory stable). What moved stays out; the loader itself (file/BOOTX64.EFI) is stable too and is dropped by hand when the set must not include it
+# @summary Take into the set every item that every imported record lists with the same digest and, for efivars, the same attributes -- what held across all boots -- one 'stage inventory add' per item: the stage exists, the kind is valid, at least two records are imported (one boot proves nothing), then the stable entries (stage inventory stable). What moved stays out; the loader itself (file/BOOTX64.EFI) is stable too and is dropped by hand when the set must not include it
 # @group   provisioning
 # @example elebake stage inventory adopt daily-v1 efivars
 # @see     stage inventory show
@@ -230,7 +231,7 @@ __stage_inventory_records_enough2() {
 
 #@help _stage_inventory_stable2
 # @command stage inventory stable <stage> <kind>
-# @summary Text terminal: the identities of a kind that EVERY imported record carrying that kind lists with the same digest, one per line, sorted -- the candidates for the set (template/awk/inventory-stable.awk)
+# @summary Text terminal: the identities of a kind that EVERY imported record carrying that kind lists with the same digest (for efivars: and the same attributes), one per line, sorted -- the candidates for the set (template/awk/inventory-stable.awk)
 # @env     ELEBAKE_TEMPLATE_DIR  the template directory (awk programs, tables)
 # @group   provisioning
 # @internal
@@ -312,7 +313,7 @@ _stage_inventory_entries2() {
 
 #@help ___stage_inventory_make1
 # @command stage inventory make <stage>
-# @summary Render the sets of the stage as site.mk lines, one 'stage inventory make set <stage> <kind>' per kind: LOADER_TRUST_ACPI_SET, LOADER_TRUST_EFIVARS_SET and LOADER_TRUST_IMAGES_SET, the entries sorted and comma-joined -- the order the loader hashes the members in -- and LOADER_TRUST_EFIVARS_KNOWN, every variable any record ever listed (the foreign count of EfiVarsForeign skips them). A part of stage site mk; an empty set renders nothing, the claim is then skipped
+# @summary Render the sets of the stage as site.mk lines, one 'stage inventory make set <stage> <kind>' per kind: LOADER_TRUST_ACPI_SET, LOADER_TRUST_EFIVARS_SET and LOADER_TRUST_IMAGES_SET, the entries sorted and comma-joined -- the order the loader hashes the members in -- and per kind LOADER_TRUST_ACPI_KNOWN, LOADER_TRUST_EFIVARS_KNOWN and LOADER_TRUST_IMAGES_KNOWN, every identity any record ever listed (the foreign counts AcpiForeign, EfiVarsForeign and ImagesForeign skip them). A part of stage site mk; an empty set renders nothing, the claim is then skipped
 # @group   provisioning
 # @example elebake stage inventory make daily-v1
 # @see     stage site mk
@@ -323,12 +324,14 @@ ___stage_inventory_make1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make set '$1' acpi"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make set '$1' efivars"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make set '$1' images"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make known '$1' acpi"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make known '$1' efivars"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make known '$1' images"
 }
 
 #@help __stage_inventory_make_known2
 # @command stage inventory make known <stage> <kind>
-# @summary Records of the kind are imported: rewrite to 'stage inventory known line <stage> <kind>', else a comment line (nothing rendered: every variable outside the set then counts as foreign)
+# @summary Records of the kind are imported: rewrite to 'stage inventory known line <stage> <kind>', else a comment line (nothing rendered: every item outside the set then counts as foreign)
 # @group   provisioning
 # @internal
 # @see     stage inventory make
@@ -343,13 +346,14 @@ __stage_inventory_make_known2() {
 
 #@help _stage_inventory_known_line2
 # @command stage inventory known line <stage> <kind>
-# @summary Text terminal: the site.mk line CFLAGS+= -DLOADER_TRUST_<KIND>_KNOWN=\"a,b,c\" -- every identity any imported record of the kind ever listed, sorted. The known-but-not-in-set identities are the ones the owner left out on purpose (a value that moves every boot, such as a health counter); the loader's foreign count skips them, so only an identity NO boot has shown before is foreign
+# @summary Text terminal: the site.mk line CFLAGS+= -DLOADER_TRUST_<KIND>_KNOWN=\"a,b,c\" -- every identity any imported record of the kind ever listed, sorted; only entries of the identity form (template/awk/inventory-identity.awk): a record is a file the running system wrote, and this line is read by make and by the shell that runs the compiler. The known-but-not-in-set identities are the ones the owner left out on purpose (a value that moves every boot, such as a health counter or the ACPI table PHAT); the loader's foreign count skips them, so only an identity NO boot has shown before is foreign
+# @env     ELEBAKE_TEMPLATE_DIR  the template directory (awk programs, tables)
 # @group   provisioning
 # @internal
 # @see     stage inventory make
 #@end
 _stage_inventory_known_line2() {
-        printf 'CFLAGS+= -DLOADER_TRUST_%s_KNOWN=\\"%s\\"\n' "$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')" "$(cat "$ELEBAKE_BASE/stage/$1/inventory/records"/* 2>/dev/null | sed -n "s/^loader\.trust\.list\.$2\.[0-9]*=\"\(.*\)\"\$/\1/p" | tr ',' '\n' | cut -d: -f1 | grep . | sort -u | tr '\n' ',' | sed 's/,$//')"
+        printf 'CFLAGS+= -DLOADER_TRUST_%s_KNOWN=\\"%s\\"\n' "$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')" "$(cat "$ELEBAKE_BASE/stage/$1/inventory/records"/* 2>/dev/null | sed -n "s/^loader\.trust\.list\.$2\.[0-9]*=\"\(.*\)\"\$/\1/p" | tr ',' '\n' | cut -d: -f1 | awk -f "$ELEBAKE_TEMPLATE_DIR/awk/inventory-identity.awk" | sort -u | tr '\n' ',' | sed 's/,$//')"
 }
 
 #@help __stage_inventory_make_set2
@@ -378,8 +382,8 @@ _stage_inventory_set_line2() {
         printf 'CFLAGS+= -DLOADER_TRUST_%s_SET=\\"%s\\"\n' "$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')" "$(sort "$ELEBAKE_BASE/stage/$1/inventory/$2" | grep . | tr '\n' ',' | sed 's/,$//')"
 }
 
-#@help ___stage_dump_inventory1
-# @command stage dump inventory <stage>
+#@help ___stage_dump_inventory2
+# @command stage dump inventory <stage> <as>
 # @summary Dump block of the stage's inventory: first the records (stage dump inventory records), then the sets (stage dump inventory sets) -- both travel as files in the bundle
 # @group   provisioning
 # @internal
@@ -387,13 +391,13 @@ _stage_inventory_set_line2() {
 # @see     stage dump inventory records
 # @see     stage dump inventory sets
 #@end
-___stage_dump_inventory1() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory records '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory sets '$1'"
+___stage_dump_inventory2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory records '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory sets '$1' '$2'"
 }
 
-#@help ___stage_dump_inventory_records1
-# @command stage dump inventory records <stage>
+#@help ___stage_dump_inventory_records2
+# @command stage dump inventory records <stage> <as>
 # @summary Dump block: the record directory declared, then one 'stage import <stage> inventory/records <file>' per imported record (inventory/records/*) -- the observations the sets were adopted from; none is a comment line (stage inventory import after a boot)
 # @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 # @group   provisioning
@@ -401,19 +405,19 @@ ___stage_dump_inventory1() {
 # @see     stage dump inventory
 # @see     stage import
 #@end
-___stage_dump_inventory_records1() {
+___stage_dump_inventory_records2() {
         local f="" n=0
         for f in "$ELEBAKE_BASE/stage/$1"/inventory/records/*; do
                 test -f "$f" || continue
                 n=$((n + 1))
-                test "$n" -gt 1 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'inventory/records'"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'inventory/records' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
+                test "$n" -gt 1 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'inventory/records'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'inventory/records' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no inventory record (stage inventory import after a boot)'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no inventory record (stage inventory import after a boot)'"
 }
 
-#@help ___stage_dump_inventory_sets1
-# @command stage dump inventory sets <stage>
+#@help ___stage_dump_inventory_sets2
+# @command stage dump inventory sets <stage> <as>
 # @summary The inventory directory declared (stage dump inventory dir), then one 'stage dump inventory set <stage> <kind>' per kind the loader publishes (acpi, efivars, images)
 # @group   provisioning
 # @internal
@@ -421,32 +425,32 @@ ___stage_dump_inventory_records1() {
 # @see     stage dump inventory dir
 # @see     stage dump inventory set
 #@end
-___stage_dump_inventory_sets1() {
+___stage_dump_inventory_sets2() {
         local kind=""
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory dir '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory dir '$1' '$2'"
         for kind in acpi efivars images; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory set '$1' '$kind'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory set '$1' '$2' '$kind'"
         done
 }
 
-#@help __stage_dump_inventory_dir1
-# @command stage dump inventory dir <stage>
+#@help __stage_dump_inventory_dir2
+# @command stage dump inventory dir <stage> <as>
 # @summary Dump block: the record has an inventory directory -- the one line that declares it in the target ('stage import <stage> inventory') before the set files land in it; no directory (a stage that never learned an inventory) is a comment line, so the replay makes no directory the source does not have
 # @group   provisioning
 # @internal
 # @see     stage dump inventory sets
 # @see     stage import
 #@end
-__stage_dump_inventory_dir1() {
+__stage_dump_inventory_dir2() {
         if test -d "$ELEBAKE_BASE/stage/$1/inventory"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'inventory'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'inventory'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no inventory directory'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no inventory directory'"
         fi
 }
 
-#@help ___stage_dump_inventory_set2
-# @command stage dump inventory set <stage> <kind>
+#@help ___stage_dump_inventory_set3
+# @command stage dump inventory set <stage> <as> <kind>
 # @summary Dump block: the set is a record file (inventory/<kind>, one identity per line) and travels in the bundle -- one 'stage import <stage> inventory <file>' brings it back whole (240 'stage inventory add' replays cost 240 batches in the rescue probe); an empty set is a comment line
 # @group   provisioning
 # @internal
@@ -454,10 +458,10 @@ __stage_dump_inventory_dir1() {
 # @see     stage dump inventory sets
 # @see     stage import
 #@end
-___stage_dump_inventory_set2() {
-        if grep -qs . "$ELEBAKE_BASE/stage/$1/inventory/$2" 2>/dev/null; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'inventory' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/inventory/$2\""
+___stage_dump_inventory_set3() {
+        if grep -qs . "$ELEBAKE_BASE/stage/$1/inventory/$3" 2>/dev/null; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'inventory' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/inventory/$3\""
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1: the $2 set is empty'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2: the $3 set is empty'"
         fi
 }

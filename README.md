@@ -95,6 +95,14 @@ The family, by name:
   [the decoy root][a-decoy], [the question][a-question]; workflows
   [tpm-seal][w-seal], [tpm-rotate][w-rotate],
   [duress-reseal][w-reseal].
+- **A code before the passphrase.** The loader measures, the TPM
+  judges: every measurement before the dialog goes into a PCR of its
+  own, and an object sealed to it and to the firmware's measurement of
+  the loader holds a time code. Your loader on your machine shows six
+  digits your phone shows too; anything else shows "no code" before
+  you type the passphrase of the disk.
+  See: workflow [code-seal][w-code]; [threat model](docs/THREAT-MODEL.md),
+  limits 8 and 9.
 - **A record chain the loader must write.** An EFI variable, keyed HMAC,
   counter and anchors: a boot that did not run your loader leaves no
   valid record, and you see the gap.
@@ -175,6 +183,28 @@ points back here. Parts of the series are on their way upstream. The
 tutorial connects the tree in [6][t6] and reads its catalogs in
 [7][t7]; [QUICKSTART][qs] has the short form.
 
+### Build options -- two are required
+
+[elebake](https://enk-ode.github.io/elvboot/) runs make(1) in the worktree and passes no build option of its
+own. make takes its options from two places: `ELEBAKE_MAKEARGS` and
+the machine's `/etc/src.conf`. The loader of this branch needs
+
+```
+./elebake.sh setenv ELEBAKE_MAKEARGS 'WITH_BEARSSL=yes WITHOUT_LOADER_IA32=yes'
+```
+
+- `WITH_BEARSSL=yes`: verified exec in the loader (`LOADER_VERIEXEC`
+  and `VERIEXEC` follow it). Without it `stage build` stops in
+  `measurement.c`: *call to undeclared function 've_verifying_get'*.
+- `WITHOUT_LOADER_IA32=yes`: the 32-bit EFI loader is on by default on
+  amd64, and the curated component list (`ELEBAKE_STAND_BUILD_SUBDIRS`)
+  has no `libsa32`. Without the option `stage build` stops in
+  `efi/libefi32`: *'stdint.h' file not found*.
+
+Set them in `ELEBAKE_MAKEARGS`, not only in `/etc/src.conf`: a dump
+carries the variable to the next machine, the file stays behind, and
+the same stage then builds here and fails there.
+
 ## Ideas that carry the tool
 
 - **Detection, not enforcement.** The design assumes the boot medium
@@ -245,9 +275,21 @@ loader series, time windows after a series of settled boots.
 - [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) — for whoever
   changes the tool: how a command becomes a function, the three classes
   and how to choose one, the runners, pins, traces, tests.
+- The hardware, one subject per chapter, each from the first look at a
+  running host to a loader that measures it, with what is not measured
+  yet and the pitfalls:
+  [`docs/TUTORIAL_HW_EFI.md`](docs/TUTORIAL_HW_EFI.md) (UEFI variables,
+  Secure Boot keys, boot entries),
+  [`docs/TUTORIAL_HW_PLATFORM.md`](docs/TUTORIAL_HW_PLATFORM.md)
+  (SMBIOS, ACPI, the UEFI tables, the TPM, time) and
+  [`docs/TUTORIAL_HW_DISK.md`](docs/TUTORIAL_HW_DISK.md) (GPT, the EFI
+  system partition, device paths, NVMe, GELI, the cards).
 - [`docs/ARSENAL.md`](docs/ARSENAL.md) — everything elvboot can
   measure, expect, do and report, ordered by purpose; with the table
   from a failed claim to its workflow.
+- [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) — what elvboot is
+  for, whom it reckons with, what it relies on, what is outside the
+  model, and the known limits by number.
 - [`docs/example-dump.sh`](docs/example-dump.sh) — what `elebake dump`
   writes: the tutorial's database as one replayable script.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the combinator
@@ -334,6 +376,7 @@ BSD-2-Clause — see [`LICENSE`](LICENSE). Contributions welcome, see
 [w-pcr]: template/workflow/pcr-learn.md
 [w-time]: template/workflow/time-anchor.md
 [w-seal]: template/workflow/tpm-seal.md
+[w-code]: template/workflow/code-seal.md
 [w-rotate]: template/workflow/tpm-rotate.md
 [w-reseal]: template/workflow/duress-reseal.md
 [w-restore]: template/workflow/restore.md

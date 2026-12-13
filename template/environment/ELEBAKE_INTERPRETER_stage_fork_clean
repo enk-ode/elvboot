@@ -1,0 +1,2 @@
+sh
+# Act terminal of 'stage add <stage> <parent>': the dump file of the fork goes; sh so it is removed.

@@ -21,22 +21,41 @@ elebake stage rescue baseline <stage>                        # the token's PIN c
 elebake stage rescue dataset close <stage>
 elebake stage rescue snapshot <stage>
 
+# One card at a time, and a boot between them: the card that is not in the
+# slot keeps the state the machine last booted from. A card whose push or
+# whose loader went wrong leaves the other as the way back; both written in
+# one go leave none. The lines below are the round for ONE card (<medium>:
+# a or b, the one in the slot); then a cold boot from it, then the same
+# lines for the other card.
+#
+# Old snapshots: the card needs the snapshot of its last receipt and the
+# new one, nothing older. Drop the older ones on the machine before the
+# push: the stream is sent with -R and received with -F, which takes from
+# the card what the machine no longer has -- the room the increment needs.
+# The recorded snapshot and a card's receipt are refused.
+elebake stage rescue status <stage>                          # the snapshots the machine holds, the recorded one and the receipts
+elebake stage rescue snapshot drop <stage> <snapshot>        # one line per old snapshot (the part after the @)
 elebake stage rescue passphrase <stage>
-elebake stage rescue push <stage> b                          # the increment since the card's receipt
-elebake stage rescue push <stage> a
-elebake stage rescue verify <stage> b
-elebake ram close
+elebake stage rescue card zero <stage> <medium>              # once per card, and after every card-grow: sectors without a valid HMAC get zeros (the kernel logs 'Failed to authenticate' for each until then)
+elebake stage rescue push <stage> <medium>                   # the increment since the card's receipt
+elebake stage rescue verify <stage> <medium>                 # the tree on the card against the signed baseline (long; sudo asks again for the close: a prompt left unanswered leaves the card open -- 'stage rescue card close')
 elebake stage rescue show <stage>                            # the cards' receipts
 # Every rescue push moves the card's labels and its table: the witnesses anew --
-# the receipts, the conf, the anchor in the TPM (the owner's passphrase), the conf
-# onto both cards (workflow witness-learn). The push is in the signed manifest, no rebuild.
+# the receipts, the conf, the anchor in the TPM (the owner's passphrase: the file
+# auth-hierarchy.hex on the RAM disk, written as in workflow tpm-seal), the conf
+# onto the card. The push is in the signed manifest, no rebuild.
 elebake stage witness measure <stage>
 elebake stage witness conf <stage>
-elebake ram open
 elebake stage witness anchor <stage>
 elebake ram close
 elebake stage loaderconf mk <stage>
 elebake stage include <stage>
-elebake stage push <stage> b
-elebake stage push <stage> a                                  # the other card in the slot
+elvboot freeze <stage>                                        # a mark there: 'elvboot freeze ack <stage>' before the push
+elebake stage push <stage> <medium>
 elebake stage witness show <stage>                            # the receipt lines: paper and the public commit
+# Cold boot from <medium> (shutdown -p, power on). The other card was the
+# last one booted: the gates that watch the medium report the change once.
+# All gates pass: the other card into the slot, the lines from 'stage rescue
+# passphrase' again for it. The anchor is one for all witnesses: after the
+# second card's round the conf goes onto the first card once more
+# (stage push <stage> <first medium>), or its table is the older one.

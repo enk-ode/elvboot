@@ -1,4 +1,9 @@
 # filter minimized: the operational directories are dropped first; what the keep table does not admit is dropped as 'minimized'.
 # <glob> <reason>
+# A GnuPG home inside a key record: its public keyring travels (signatures are verified
+# against it), the private halves never do.
+*/private-keys-v1.d/* redacted
+*/openpgp-revocs.d/* redacted
+*/secring.gpg redacted
 */.tmp/* operational
 */.log/* operational

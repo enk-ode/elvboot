@@ -1,0 +1,2 @@
+sh
+# Act terminal of 'stage tpm enroll': the secret as an otpauth URI on /dev/tty, as the user.

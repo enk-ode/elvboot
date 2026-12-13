@@ -14,7 +14,10 @@
 # elebake.sh defines the engine, the modules and the shared constants; its
 # main runs only under its own name. The tables it sets are replaced below
 # by this harness's own (make metadata-elvboot regenerates them).
-: "${ELEBAKE_CONTEXT_SCRIPT:=$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")}"
+# The path of this script is the one thing needed before elebake.sh (and
+# with it variable_is_set) can be read: a child is handed it, the first
+# process of a call finds it.
+[ "${ELEBAKE_CONTEXT_SCRIPT+set}" = set ] || ELEBAKE_CONTEXT_SCRIPT=$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")
 ELEBAKE_CONTEXT_TOOL=elvboot
 ELEBAKE_CONTEXT_TAGLINE="the report over the kept boots of a stage (elebake's database and engine)"
 . "$(dirname "$ELEBAKE_CONTEXT_SCRIPT")/elebake.sh"
@@ -33,38 +36,8 @@ eval "$ANCHOR_STEM_TABLE"
 if [ "${0##*/}" = "elvboot.sh" ] || [ "${0##*/}" = "elvboot" ]; then
   trap '' PIPE
   trap 'exit 1' HUP INT QUIT TERM
-  if [ -z "${ELEBAKE_CONTEXT_BOOTSTRAPPED:-}" ]; then
-    env_args=$(build_env_args)
-    ensure_interpreter_var "ELEBAKE_TERMINAL_INTERPRETER"
-    ensure_interpreter_var "ELEBAKE_COMBINATOR_INTERPRETER"
-    ensure_interpreter_var "ELEBAKE_BATCH_COMBINATOR_INTERPRETER"
-    passthrough=""
-    passthrough="$passthrough ELEBAKE_CONTEXT_BOOTSTRAPPED=1"
-    if [ -z "${ELEBAKE_CACHE_ENV_ARGS:-}" ]; then
-      ELEBAKE_CACHE_ENV_ARGS="$env_args"
-    fi
-    passthrough="$passthrough ELEBAKE_CACHE_ENV_ARGS=\"\$ELEBAKE_CACHE_ENV_ARGS\""
-    if [ -n "${ELEBAKE_TRACE_FILE:-}" ]; then
-      case "$ELEBAKE_TRACE_FILE" in
-        /*)
-          passthrough="$passthrough ELEBAKE_TRACE_FILE=\"\$ELEBAKE_TRACE_FILE\""
-          ;;
-        *)
-          ELEBAKE_TRACE_FILE="${ELEBAKE_BASE}/.trace/${ELEBAKE_TRACE_FILE}"
-          passthrough="$passthrough ELEBAKE_TRACE_FILE=\"\$ELEBAKE_TRACE_FILE\""
-          ;;
-      esac
-    fi
-    if [ -n "${ELEBAKE_TRACE_DEPTH:-}" ]; then
-      passthrough="$passthrough ELEBAKE_TRACE_DEPTH=\"\$ELEBAKE_TRACE_DEPTH\""
-    fi
-    if [ -n "${ELEBAKE_BATCH_KEEP_GOING:-}" ]; then
-      passthrough="$passthrough ELEBAKE_BATCH_KEEP_GOING=\"$ELEBAKE_BATCH_KEEP_GOING\""
-    fi
-    if [ -n "${TERM:-}" ]; then
-      passthrough="$passthrough TERM=\"\$TERM\""
-    fi
-    eval "exec env - $env_args $passthrough ELEBAKE_CONTEXT_SCRIPT=\"\$ELEBAKE_CONTEXT_SCRIPT\" ELEBAKE_BASE=\"\$ELEBAKE_BASE\" \"\$ELEBAKE_CONTEXT_SCRIPT\" \"\$@\""
+  if [ -z "$ELEBAKE_CONTEXT_BOOTSTRAPPED" ]; then
+    environment_enter "$@"
   fi
   main "$@"
 fi

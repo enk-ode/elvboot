@@ -4,7 +4,7 @@
 the tool and the loader can do against where it is explained, with the
 gaps named. Counted on 17 November 2026 against `README.md`,
 `docs/QUICKSTART.md`, `docs/TUTORIAL.md`, `docs/ARCHITECTURE.md`, the
-generated manual and the 25 workflows. The command counts are
+generated manual and the 28 workflows. The command counts are
 `# @command` blocks in `include/`.*
 
 ## How to read the table
@@ -26,9 +26,9 @@ documentation that cannot erode and that nobody will find.
 | Arsenal: expectations, claims, gates, triggers, policies, binding | ~45 | yes | policy-change | ch. 8 to 11 | why-compiled |
 | Baselines and `site mk` | 26 | yes | baseline-relearn | ch. 12 | why-compiled |
 | Prerequisites lists | 19 | yes | | ch. 13 | |
-| Inventory sets (ACPI, EFI variables, images, PCI) | 24 | yes | inventory-drop | ch. 18, 22 | |
+| Inventory sets (ACPI, EFI variables, images, PCI) | 24 | yes | inventory-drop, inventory-foreign | ch. 18, 22 | |
 | Markers (NVRAM, boot variable, file) | 12 | yes | | ch. 9 (brief) | |
-| kenv leafs and `loader.trust.conf` | 17 | yes | kenv-change, loaderconf-change | ch. 17, 21 | why-compiled |
+| kenv leafs and `loader.trust.conf` | 17 | yes | kenv-change, loaderconf-change, revocations-learn | ch. 17, 21 | why-compiled |
 | Record chain and anchors | loader | n/a | | ch. 17 | |
 | Three factors, TPM key file | 50 (`stage tpm`) | yes | tpm-seal, tpm-rotate | ch. 21 | the-decoy-root |
 | Time anchor | leafs, loader | yes | time-anchor | ch. 22 | |

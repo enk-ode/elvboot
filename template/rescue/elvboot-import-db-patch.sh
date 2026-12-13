@@ -28,8 +28,9 @@
 # dump names, the signer pinned under the record name the dump carries) and
 # replays the dump.
 set -u
-user=${1:-}; res=${2:-}
 me=$(basename "$0")
+test $# -ge 2 || { printf '%s: usage: sh %s <user> <resources>\n' "$me" "$me" >&2; exit 2; }
+user=$1; res=$2
 test -n "$user" && test -n "$res" || { printf '%s: usage: sh %s <user> <resources>\n' "$me" "$me" >&2; exit 2; }
 home=$(getent passwd "$user" 2>/dev/null | cut -d: -f6)
 test -n "$home" || { printf '%s: no such user in the image: %s (stage rescue user mirror first)\n' "$me" "$user" >&2; exit 1; }

@@ -1,0 +1,3 @@
+sh
+# Act terminal of 'stage kenv learn' for a secret: makes the fetched value a kept secret; sh so it acts.
+# @see ELEBAKE_INTERPRETER_stage_kenv_secret_record

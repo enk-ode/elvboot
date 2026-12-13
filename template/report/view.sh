@@ -25,7 +25,9 @@
 # the pin's case), 'sh' (run it as the owner) or '-' (stdin is Markdown
 # already, the pipe's case). pandoc for html, pandoc with a LaTeX engine
 # for pdf; the Markdown itself stays the signed document.
-form=${1:-html}; how=${2:-sudo}
+form=html; how=sudo
+[ $# -lt 1 ] || [ -z "$1" ] || form=$1
+[ $# -lt 2 ] || [ -z "$2" ] || how=$2
 dir=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -t elvboot-report)
 mv "$out" "$out.$form"; out="$out.$form"
@@ -40,4 +42,8 @@ pdf)  $md | pandoc -f markdown --lua-filter "$dir/report.lua" -H "$dir/report.te
 *)    printf '# view.sh: the form is html or pdf, not %s\n' "$form" >&2; exit 1 ;;
 esac
 printf '# report rendered: %s\n' "$out" >&2
-"${ELEBAKE_REPORT_VIEWER:-xdg-open}" "$out"
+if [ "${ELEBAKE_REPORT_VIEWER+set}" = set ] && [ -n "$ELEBAKE_REPORT_VIEWER" ]; then
+	"$ELEBAKE_REPORT_VIEWER" "$out"
+else
+	xdg-open "$out"
+fi

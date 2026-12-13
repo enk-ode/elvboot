@@ -27,7 +27,7 @@ _last0() {
                 case "$bits" in ''|0|0.0|0.0.0) verdict=ok ;; *) verdict="FAIL($bits)" ;; esac
                 printf '# %2d  %-9s %s %s  %s (%s lines)\n' "$n" "$verdict" "$(basename "$(dirname "$f")")" "$(basename "$f" | cut -d. -f1)" "$(basename "$f" | sed 's/^[0-9.]*_*//;s/\.trace$//')" "$(wc -l < "$f" | tr -d ' ')"
         done
-        test "${n:-0}" -gt 0 || printf '# (no traces -- is ELEBAKE_RETENTION_DAYS_TRACE > 0?)\n'
+        test "$n" -gt 0 || printf '# (no traces -- is ELEBAKE_RETENTION_DAYS_TRACE > 0?)\n'
 }
 
 #@help ___last1
@@ -79,8 +79,8 @@ __last_trace_exists1() {
 # @see     last
 #@end
 __pager_set0() {
-        if test -n "${ELEBAKE_PAGER:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pager ${ELEBAKE_PAGER:-} pinned'"
+        if test -n "$ELEBAKE_PAGER"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pager $ELEBAKE_PAGER pinned'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'ELEBAKE_PAGER not set (environment init <profile>)'"
         fi

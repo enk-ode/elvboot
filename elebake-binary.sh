@@ -74,7 +74,7 @@
 # on; init writes it): the binary binds it once and never builds it.
 
 # ---------------------------------------------------------------- the binary
-if [ -n "${ELV_SOURCED:-}" ]; then
+if [ "${ELV_SOURCED+set}" = set ] && [ -n "$ELV_SOURCED" ]; then
         # sourced by a compiled script: the binary is where the script says
         ELEBAKE_LIBDIR=$ELV_LIBDIR
         ELV_MODE=run
@@ -82,7 +82,8 @@ else
         ELEBAKE_LIBDIR=$(cd "$(dirname "$0")" && pwd)
         # the other names are files that set ELV_MODE and exec this one (a
         # symlink would do, but GitHub Pages refuses a repository with one)
-        case "${ELV_MODE:-${0##*/}}" in
+        [ "${ELV_MODE+set}" = set ] && [ -n "$ELV_MODE" ] || ELV_MODE=${0##*/}
+        case "$ELV_MODE" in
         compile|elebake-compile.sh)     ELV_MODE=compile ;;
         walk|elebake-walkthrough.sh)    ELV_MODE=walk ;;
         *)                              ELV_MODE=run ;;
@@ -91,12 +92,12 @@ else
 fi
 ELEBAKE_ROOT=$(dirname "$ELEBAKE_BASE")
 ELEBAKE_CONTEXT_SCRIPT=main
-ELEBAKE_BASE_EXPLICIT=1                  # what elebake.sh's startup notes for main
-ELEBAKE_CONTEXT_EXIT_BITS=${ELEBAKE_CONTEXT_EXIT_BITS:-0}
 ELEBAKE_INCLUDES=$(head -1 "$ELEBAKE_LIBDIR/template/environment/ELEBAKE_INCLUDES")
-export ELEBAKE_LIBDIR ELEBAKE_BASE ELEBAKE_ROOT ELEBAKE_CONTEXT_SCRIPT ELEBAKE_INCLUDES ELEBAKE_CONTEXT_EXIT_BITS
-. "$ELEBAKE_LIBDIR/elebake.sh"          # metadata, engine, predicates, all includes
+export ELEBAKE_LIBDIR ELEBAKE_BASE ELEBAKE_ROOT ELEBAKE_CONTEXT_SCRIPT ELEBAKE_INCLUDES
+. "$ELEBAKE_LIBDIR/elebake.sh"          # metadata, engine, predicates, all includes; the context is built there (the base is named: no warning from main)
+export ELEBAKE_CONTEXT_EXIT_BITS
 [ -s "$ELEBAKE_BASE/.env/local/ELEBAKE_CACHE_ENV_ARGS" ] || { echo "# Error: $ELEBAKE_BASE has no environment cache (elebake environment cache on)" >&2; exit 1; }
+if [ $# -eq 0 ]; then environment_complete; else environment_complete "$1"; fi   # the database and its cache carry every variable of the profile
 eval "export $(cat "$ELEBAKE_BASE/.env/local/ELEBAKE_CACHE_ENV_ARGS")"   # the pins, as the engine sees them
 set +e                                   # elebake.sh sets -e; here the exit codes are values
 ELV_DEPTH=0                              # a nested call has its own generation file, reused
@@ -108,7 +109,8 @@ trap 'rm -f "$ELEBAKE_BASE"/.tmp/elv.$$.*' EXIT
 # the program.
 env() {
         local pre="" cmd="" w
-        case "${1:-}" in -*) command env "$@"; return ;; esac
+        [ $# -gt 0 ] || { command env; return; }
+        case "$1" in -*) command env "$@"; return ;; esac
         while [ $# -gt 0 ]; do
                 case "$1" in
                 [A-Za-z_]*=*)
@@ -160,7 +162,7 @@ elv_line() {
         case "$ELV_MODE:$line" in
         compile:'"$ELEBAKE_CONTEXT_SCRIPT" comment '*|compile:'"$ELEBAKE_CONTEXT_SCRIPT" error '*)
                 for w in "$@"; do q "$w"; own="$own $Q"; done
-                if [ "${ELEBAKE_BATCH_KEEP_GOING:-0}" = 1 ]; then
+                if [ "$ELEBAKE_BATCH_KEEP_GOING" = 1 ]; then
                         printf 'main%s || printf %s >&2\n' "$own" "'# failed: %s\\n' '$*'"
                 else
                         printf 'main%s || exit 1\n' "$own"
@@ -186,7 +188,7 @@ elv_act() {
         else
                 printf '# -- %s %s\n(\n' "$name" "$*"
                 cat "$file"
-                if [ "${ELEBAKE_BATCH_KEEP_GOING:-0}" = 1 ]; then
+                if [ "$ELEBAKE_BATCH_KEEP_GOING" = 1 ]; then
                         q "$*"; printf ') || printf %s >&2\n' "'# failed: %s\\n' $Q"
                 else
                         printf ') || exit 1\n'
@@ -199,7 +201,7 @@ elv_act() {
 # and on by pin, in this process wherever the pin would have spawned the
 # context script; the exit codes combine as the engine combines them.
 process_arguments() {
-        local bits="${ELEBAKE_CONTEXT_EXIT_BITS:-0}" call name pe ce=0 pb=0 cb=0
+        local bits="$ELEBAKE_CONTEXT_EXIT_BITS" call name pe ce=0 pb=0 cb=0
         local file="$ELEBAKE_BASE/.tmp/elv.$$.$ELV_DEPTH"
         if [ $# -gt 0 ]; then alias_of "$1"; shift; set -- "$ALIAS" "$@"; fi
         resolve_call "$ANCHOR_FUNCTIONS" "$@"; call=$CALL; name=${call%% *}
@@ -227,10 +229,11 @@ process_arguments() {
 
 # ------------------------------------------------------------------ main
 # sourced by a compiled script: main and the override are defined, nothing to run here
-[ -z "${ELV_SOURCED:-}" ] || return 0 2>/dev/null || exit 0
+! { variable_is_set ELV_SOURCED && [ -n "$ELV_SOURCED" ]; } || return 0 2>/dev/null || exit 0
 # a dump names its archive base in the header (# Serial: N -> incoming/N)
+# (the binding of a caller holds; the dump's lines expand it in this process)
 case "$1" in
-batch)  [ -n "${ELEBAKE_ARCHIVE_BASE:-}" ] || ELEBAKE_ARCHIVE_BASE="$ELEBAKE_ROOT/incoming/$(sed -n 's/^# Serial: //p' "$2" 2>/dev/null | head -1)"
+batch)  variable_is_set ELEBAKE_ARCHIVE_BASE && [ -n "$ELEBAKE_ARCHIVE_BASE" ] || ELEBAKE_ARCHIVE_BASE="$ELEBAKE_ROOT/incoming/$(sed -n 's/^# Serial: //p' "$2" 2>/dev/null | head -1)"
         export ELEBAKE_ARCHIVE_BASE ;;
 esac
 if [ "$ELV_MODE" = compile ]; then
@@ -240,6 +243,6 @@ if [ "$ELV_MODE" = compile ]; then
         printf '#!/bin/sh\n# compiled by elebake-compile.sh from: %s\n# database %s, %s\n' "$*" "$ELEBAKE_BASE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         printf 'ELEBAKE_BASE=%s; export ELEBAKE_BASE\n' "$(sq "$ELEBAKE_BASE")"
         printf 'ELV_SOURCED=1; ELV_LIBDIR=%s; . %s          # main: the checks below ask the database when they run\n' "$(sq "$ELEBAKE_LIBDIR")" "$(sq "$ELEBAKE_LIBDIR/elebake-binary.sh")"
-        printf 'ELEBAKE_BATCH_KEEP_GOING=%s\n' "${ELEBAKE_BATCH_KEEP_GOING:-0}"
+        printf 'ELEBAKE_BATCH_KEEP_GOING=%s\n' "$ELEBAKE_BATCH_KEEP_GOING"
 fi
 main "$@"

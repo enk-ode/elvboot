@@ -1,2 +1,19 @@
 
-# @summary Extra make(1) arguments appended to every stand/ component build (stage
+# @summary Extra make(1) arguments appended to every stand/ component build (stage build) and to the kernel build and install
+#
+# Empty = none. elebake passes no build option of its own: what is not here
+# comes from the machine's /etc/src.conf, which make(1) reads as well -- a
+# build that works on one machine and fails on the next has its options there.
+# Keep them here, where a dump carries them.
+#
+# The loader of the elvboot branch needs two:
+#   WITH_BEARSSL=yes          verified exec in the loader (LOADER_VERIEXEC and
+#                             VERIEXEC follow it); without it measurement.c
+#                             does not compile (ve_verifying_get undeclared)
+#   WITHOUT_LOADER_IA32=yes   the curated ELEBAKE_STAND_BUILD_SUBDIRS has no
+#                             libsa32; with the 32-bit EFI loader enabled (the
+#                             default on amd64) 'stage build' fails in
+#                             efi/libefi32: 'stdint.h' file not found
+# -jN is the owner's decision; the default is serial.
+#
+#   elebake setenv ELEBAKE_MAKEARGS 'WITH_BEARSSL=yes WITHOUT_LOADER_IA32=yes -j 8'

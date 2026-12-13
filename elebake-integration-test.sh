@@ -20,7 +20,8 @@
 # Usage: ./elebake-integration-test.sh [--maxprocs N] [story numbers...]
 set -u
 
-TEST_BASE_DIR="${TMPDIR:-/tmp}/elebake-int-test.$$"
+[ "${TMPDIR+set}" = set ] || TMPDIR=/tmp
+TEST_BASE_DIR="$TMPDIR/elebake-int-test.$$"
 TEST_SCRIPT="./elebake.sh"
 
 MAXPROCS=1
@@ -595,7 +596,7 @@ user_story_1_migration_roundtrip() {
   mkdir -p "$src" "$dst"
   make_source_db "$src" || { fail "source fixture failed (see $src/bootstrap.log)"; story_close 1; return 0; }
   dstbase=$(migrate "$src/db" "$dst" "$TEST_BASE_DIR/s1-dump.sh") || { fail "migration failed"; story_close 1; return 0; }
-  if grep -q "^# Version: 2\$" "$TEST_BASE_DIR/s1-dump.sh" && grep -q "^# Serial: 1\$" "$TEST_BASE_DIR/s1-dump.sh" \
+  if grep -q "^# Version: 3\$" "$TEST_BASE_DIR/s1-dump.sh" && grep -q "^# Serial: 1\$" "$TEST_BASE_DIR/s1-dump.sh" \
      && grep -q "^# Bundle: sha256=" "$TEST_BASE_DIR/s1-dump.sh" && [ -f "$TEST_BASE_DIR/s1-dump.sh.asc" ]; then
     pass "dump carries the format version, the serial, the seal and its signature"
   else
@@ -685,7 +686,7 @@ user_story_3_unknown_stage_negative() {
   story_pin "$base" attest-story
   cat > "$root/bad-dump.sh" <<'EOF'
 # elebake database dump
-# Version: 2
+# Version: 3
 # Serial: 1
 # Strategy: complete
 "$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_INT_BEFORE yes
@@ -745,7 +746,7 @@ summary() {
 
 parallel_main() {
   local outdir rc=0 stories n
-  outdir=$(mktemp -d "${TMPDIR:-/tmp}/elebake-int-par.XXXXXX") || exit 1
+  outdir=$(mktemp -d "$TMPDIR/elebake-int-par.XXXXXX") || exit 1
   stories=$(grep -o "should_run_story [0-9]*" "$0" | awk '{print $2}' | sort -un)
   echo "elebake Integration Tests (parallel, -P $MAXPROCS)"
   printf '%s\n' $stories | xargs -n1 -P "$MAXPROCS" -I{} \

@@ -5,9 +5,10 @@
 #
 # Input: the record files, one path per line. Only records that publish a
 # loader.trust.list.<kind>.<n> chunk count; an identity qualifies when
-# every such record lists it with one and the same digest (an item listed
-# twice with differing digests inside one record, or a digest '-', does
-# not). Output: the identities, one per line, unsorted -- the candidates
+# every such record lists it with one and the same digest and, an EFI
+# variable, with the same attributes: the set's digest carries them (an
+# item listed twice with differing digests inside one record, or a digest
+# '-', does not). Output: the identities, one per line, unsorted -- the candidates
 # for stage inventory adopt.
 { files[++nf] = $0 }
 END {
@@ -21,10 +22,10 @@ END {
                         for (i = 1; i <= n; i++) {
                                 m = split(ent[i], fld, ":")
                                 if (m < 3 || fld[m] == "-") continue
-                                id = fld[1]
+                                id = fld[1]; val = (m >= 4 ? fld[2] ":" : "") fld[m]
                                 if (!(id in seen)) { seen[id] = 1; ids[++ni] = id }
-                                if (!((id, r) in dig)) { dig[id, r] = fld[m]; boots[id]++ }
-                                else if (dig[id, r] != fld[m]) dig[id, r] = "?"
+                                if (!((id, r) in dig)) { dig[id, r] = val; boots[id]++ }
+                                else if (dig[id, r] != val) dig[id, r] = "?"
                         }
                 }
                 close(files[r])

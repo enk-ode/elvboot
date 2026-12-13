@@ -33,7 +33,7 @@ Contents: [1 Map](#1-the-map) ·
 [5 Actions](#5-the-actions) ·
 [6 Gates](#6-the-gates-of-the-reference-machine) ·
 [7 Reading a boot](#7-how-a-boot-is-read) ·
-[8 Workflows](#8-the-25-workflows) ·
+[8 Workflows](#8-the-28-workflows) ·
 [9 Keys and TPM](#9-keys-and-tpm) ·
 [10 Cards, rescue, quarantine](#10-cards-rescue-quarantine) ·
 [11 Dump, export, restore](#11-dump-export-restore) ·
@@ -147,9 +147,10 @@ provisioned.
 |---|---|---|---|
 | `measure_secureboot` | SecureBoot | the firmware's SecureBoot variable, 1 = enforcing | `secureboot` |
 | `measure_setupmode` | SetupMode | 0 = the owner's keys are enrolled, 1 = anyone may enroll | `setupmode` |
-| `measure_board` | BoardIdentity | sha256 of the board serial from SMBIOS | `board` |
+| `measure_board` | BoardIdentity | sha256 of the first usable of system UUID, planar serial and system serial from SMBIOS, in that order (a vendor's placeholder string is not usable) | `board` |
 | `measure_keys` | SecureBootKeys | sha256 over PK, KEK, db | `keys` |
-| `measure_marker` | BootMarker | 1 iff the boot entry's LoadOptions carry the owner's marker token | `marker` |
+| `measure_revocations` | Revocations | sha256 over dbx, the revocation list the key digest leaves out; the expectation is a learned kenv record | `revocations` |
+| `measure_marker` | BootMarker | sha256 of the owner's marker token, present iff the boot entry's LoadOptions carry it | `marker` |
 | `measure_prerequisites_exist` | PrereqsExist | number of listed interpreter files found on the medium | `prereqs-exist` |
 | `measure_prerequisites_verify` | PrereqsVerify | number of listed files (`loader.conf`, `device.hints`) that verify against the manifest | `prereqs-verify` |
 | `measure_strict` | StrictActive | 1 iff veriexec verifies with the strict threshold | `strict-active` |
@@ -165,20 +166,22 @@ implant class, and every firmware update.
 
 | Measurement | Label | Value | Claim |
 |---|---|---|---|
-| `measure_images` | LoadedImages | sha256 over every EFI image the firmware holds | `images` |
-| `measure_acpi` | AcpiTables | sha256 over every ACPI table | `acpi` |
-| `measure_efivars` | EfiVariables | sha256 over every non-volatile EFI variable | |
+| `measure_images` | LoadedImages | sha256 over the loaded EFI images of the learned set; an image outside the set moves nothing (`measure_images_foreign` counts it) | `images` |
+| `measure_acpi` | AcpiTables | sha256 over the ACPI tables of the learned set: those the XSDT (or RSDT) lists and the DSDT the FADT points to; a table outside the set moves nothing, the FACS is not read | `acpi` |
+| `measure_acpi_foreign` | AcpiForeign | number of ACPI tables outside the learned set and never seen: a table that was added | `acpi-foreign` |
+| `measure_images_foreign` | ImagesForeign | number of loaded EFI images outside the learned set and never seen: a driver or option ROM that was added | `images-foreign` |
+| `measure_efivars` | EfiVariables | sha256 over the non-volatile EFI variables of the learned set, per member the whole GUID, the attributes, the name and the value; a variable outside the set moves nothing (`measure_efivars_foreign` counts a new one) | |
 | `measure_pci` | PciDevices | sha256 over the PCI device list | |
 | `measure_image` | RunningImage | sha256 of the running loader; publish only, earlboot compares | |
 
-Tutorial 18, workflow `inventory-drop`.
+Tutorial 18, workflows `inventory-drop` and `inventory-foreign`.
 
 **Disks.** A fall means: a GELI key slot or a partition changed.
 
 | Measurement | Label | Value | Claim |
 |---|---|---|---|
 | `measure_geli` | GeliHeaders | sha256 over the GELI metadata sector of every listed partition | `geli-headers` |
-| `measure_gpt` | PartitionTables | sha256 over GPT header and entry array of every disk carrying one | `partition-tables` |
+| `measure_gpt` | PartitionTables | sha256 over the primary GPT header and its entry array of every fixed disk that carries a listed GELI partition; the backup GPT is not read | `partition-tables` |
 
 Workflow `disks-bind`.
 
@@ -205,7 +208,7 @@ was restored.
 | Measurement | Label | Value | Claim |
 |---|---|---|---|
 | `measure_record` | RecordValid | 1 iff the record exists and its MAC verifies | `record` |
-| `measure_counter_step` | CounterStep | 1 iff every anchor advanced by exactly one since the record | `counter-step` |
+| `measure_counter_step` | CounterStep | 1 iff the TPM reset count and the NVMe power cycles advanced by exactly one since the record and the record's NV counter still holds the value the last commit left | `counter-step` |
 | `measure_chain` | ChainOnMedium | 1 iff the chain link on the medium equals the record's | `chain` |
 | `measure_lastboot_gap` | LastBootGap | 1 iff a minimum time passed since the last boot | `lastboot-gap` |
 | `measure_geli_slot` | GeliSlot | 1 iff the disk opened by slot 0, the key files | `geli-slot` |
@@ -367,7 +370,9 @@ elebake trigger add silence-duress when_duress 'compose(taint_act,silence_act)'
 | Ask | `prompt_act` | asks a free-text question; the answer is evidence, never compared |
 | | `sentinel_act` | asks the question and publishes only salted hashes of the answer; classification happens in earlboot |
 | | `confirm_act` | asks y/N |
-| | `unlock_act` | the informed decision: reports the failed claims, asks the unlock passphrase, three tries, then halts. Opens nothing |
+| | `unlock_act` | the informed decision: reports the failed claims, asks the unlock passphrase, three tries, then halts. Opens nothing. With the code configured the TPM's object answers first and nothing is asked: bound to `when_always`, the TPM decides between the quiet boot and the dialog |
+| Let the TPM judge | `extend_act` | folds the gate's measurements (name and value, not the verdict) into the measure register |
+| | `code_act` | extends the register into its PCR, lets the TPM release the code object, caps the register, shows six digits of a time code before the passphrase of the disk -- or "no code", the reason and the fallen claims |
 | | `reveal_act` | shows four words so the human recognises the honest loader before typing |
 | Slow down | `tarpit_act` | sleeps 2^attempts seconds before a prompt |
 | Divert | `offer_act` | one question with a timeout: boot the rescue root? On `y` the unlock passphrase, then the divert |
@@ -433,9 +438,9 @@ and the workflows add; `elebake gate show` and
 | `bootlock` | `PHASE_BOOT` | `guard-bootlock` | `secureboot`, `setupmode`, `marker`, `board`, `keys` | publish always; report when skipped |
 | `loaderlock` | `PHASE_LOADER` | `backstop-loaderlock` | `prereqs-exist`, `prereqs-verify` | publish always; unlock on fail. Also carries the rescue offer |
 | `strictwatch` | `PHASE_LOADER` | `watch-strict` | `strict-active`, `strict-marker` | publish always |
-| `inventory` | a loader phase | `watch-inventory` | `images`, `acpi`, `witness-labels`, `witness-tables`, `witness-slot`, `witness-anchor`, `geli-headers`, `partition-tables` | publish always; report when skipped; taint on fail |
+| `inventory` | a loader phase | `watch-inventory` | `images`, `acpi`, `images-foreign`, `acpi-foreign`, `witness-labels`, `witness-tables`, `witness-slot`, `witness-anchor`, `geli-headers`, `partition-tables` | publish always; report when skipped; taint on fail |
 | `recordlock` | `PHASE_KERNEL` | `guard-recordlock` | `tpm-keyfile`, `record`, `counter-step`, `chain`, `lastboot-gap`, `halt-quiet`, `geli-slot`, `storage-gap`, `clock-order`, `disk-step`, `anchor-valid`, `lockout-quiet` | publish, record always; report when skipped; unlock on fail |
-| `kernellock` | `PHASE_KERNEL` | `guard-kernellock` | `howto`, `kenv-guard`, `preload`, `softpcr`, `boot-window`, `clock-agree`, `tpm`, `pcr`, `nvme`, `ledger-failed`, `ledger-prompted` | publish; unlock on fail; the sentinel question; record; expire; taint on fail |
+| `kernellock` | `PHASE_KERNEL` | `guard-kernellock` | `howto`, `kenv-guard`, `preload`, `softpcr`, `boot-window`, `clock-agree`, `tpm`, `pcr`, `revocations`, `nvme`, `ledger-failed`, `ledger-prompted` | publish; unlock on fail; the sentinel question; record; expire; taint on fail |
 | `tellwatch` | `PHASE_KERNEL` | `watch-tells` | `medium-switch`, `unsafe-step`, `efivars-foreign`, `firmware-boot-step`, `firmware-moved` | publish always: tells, never a prompt |
 | `kernelpost` | `PHASE_KERNEL_POST` | `guard-kernelpost` | `prompt-window`, `attempts` | publish; handover |
 
@@ -511,6 +516,7 @@ says what to look at.
 | `marker` (BootMarker) | The boot did not go through the provisioned boot entry, or the entry lost its token: an unclean shutdown, a boot from another medium, NVRAM cleared | `time-anchor` (login warning, the heal at shutdown); `elebake stage marker write <stage> restore` |
 | `board` (BoardIdentity) | Another board, or its serial was rewritten | after a deliberate replacement: `stage site mk`, then `rebuild` |
 | `keys` (SecureBootKeys) | PK, KEK or db changed | after a deliberate enrollment: `stage site mk`, then `rebuild` |
+| `revocations` (Revocations) | dbx changed: a revocation update you or a firmware update wrote (`revocations.bytes` grew), or a dbx put back to an older one (it shrank, or reads `none`) | after an update you understand: `revocations-learn`; a smaller dbx goes to the workbench |
 
 **loaderlock, strictwatch**
 
@@ -526,6 +532,8 @@ says what to look at.
 |---|---|---|
 | `images` (LoadedImages) | The firmware loaded another set of images: a firmware update, a change below the operating system, or an injected driver | `inventory-drop` for a member that moves by itself, then `baseline-relearn` |
 | `acpi` (AcpiTables) | An ACPI table changed: a firmware update or a Setup change | `inventory-drop`, `baseline-relearn` |
+| `acpi-foreign` (AcpiForeign) | An ACPI table appeared that is in no set and that no boot ever showed: a setup change, new hardware, or an injected table | `inventory-foreign` |
+| `images-foreign` (ImagesForeign) | An EFI image was loaded that is in no set and that no boot ever showed: a device with an option ROM, a firmware update, or an injected driver | `inventory-foreign` |
 | `witness-labels` (WitnessLabels) | Something was written into the rescue card or the quarantine since the rollout | `witness-learn` after a rollout you made (`rescue-refresh`, `quarantine`, `card-grow`); otherwise the workbench |
 | `witness-tables` (WitnessTables) | The partition table of a witness's disk changed | `witness-learn`; `card-grow` causes it |
 | `witness-slot` (WitnessSlot) | No card the configuration knows is in the slot | `witness-learn` |
@@ -599,7 +607,7 @@ says what to look at.
 After every `tells-narrow` finding with a freeze:
 `elvboot freeze <stage>`, then `elvboot freeze ack <stage>`.
 
-## 8 The 25 workflows
+## 8 The 28 workflows
 
 `elebake workflow list`, `elebake workflow show <name>`. A workflow is
 the procedure written out, with the reason in its header.
@@ -609,6 +617,7 @@ the procedure written out, with the reason in its header.
 | Workflow | Does |
 |---|---|
 | `tpm-seal` | the TPM's key files: storage key, duress index, second counter, two policies, two objects, the probes |
+| `code-seal` | the code before the passphrase: the measure register, the measured policies, the sealed object, the second device |
 | `time-anchor` | the machine-local time anchor: two indices, the cap PCR, the leaves, seven loader claims, the runtime side |
 | `disks-bind` | the internal GELI containers and their partition tables as claims |
 | `tells-narrow` | the tell classes narrow later phases: lock, freeze, courier, shutdown in `SYSINIT` |
@@ -619,6 +628,7 @@ the procedure written out, with the reason in its header.
 | `rescue-expectations` | the rescue path judges with its own expectations |
 | `quarantine` | the decoy root: built like the rescue, sent into the container the TPM's file opens |
 | `witness-learn` | the integrity witnesses of card and quarantine: record, measure, bind, keep the hash outside |
+| `inventory-foreign` | an ACPI table or an EFI image added beside the learned sets: two claims count them |
 
 **Something changed legitimately**
 
@@ -631,6 +641,7 @@ the procedure written out, with the reason in its header.
 | `module-from-ports` | a kernel module from a port: loaded at runtime nothing changes, preloaded it joins the tree |
 | `baseline-relearn` | a compiled-in expectation moved: learn it from this boot, rebuild |
 | `pcr-learn` | PcrBank fell after a legitimate change: take this boot's bank |
+| `revocations-learn` | dbx, the revocation list: bind its digest once, relearn it after a revocation update |
 | `inventory-drop` | a member of a learned set moves between boots: take it out |
 
 **After an incident**
@@ -694,6 +705,7 @@ demanded.
 | `tpm.record.nv` | the record's per-boot counter (CounterStep) | `stage tpm counter <stage>` |
 | `tpm.anchor.nv`, `tpm.shutdown.nv`, `tpm.cap.pcr` | the time anchor and the shutdown index under the two states of the cap PCR | `stage tpm anchor <stage>` |
 | `tpm.witness.nv` | the digest of the witness table | `stage witness anchor <stage>` |
+| `tpm.measure.pcr`, `tpm.code.pcrs`, `tpm.code.handle` | the measure register, the PCRs the code object is sealed to (the register among them), the object: a time code's secret and the unlock value, no auth value | `stage tpm seal <stage> code <secret-file>` (workflow `code-seal`) |
 
 Around them:
 
@@ -703,10 +715,23 @@ Around them:
 | `stage tpm hierarchy` | once: the owner and lockout password |
 | `stage tpm policy <stage>` | the two policies |
 | `stage tpm probe <stage> <owner\|duress> <secret-file>` | unseal the way the loader does |
+| `stage tpm probe <stage> code <secret-file>` | the code object's policy against this boot's bank, and the digits of this half minute |
+| `stage tpm enroll <stage> <secret-file>` | the otpauth URI for the second device, on the terminal only |
 | `stage tpm status <stage>` | handles, indices and counters as the TPM has them |
 | `stage tpm clean` | wipes auth hashes, policies and contexts |
 
-Workflows `tpm-seal`, `tpm-rotate`, `time-anchor`; tutorial 21, 22, 24;
+**The loader measures, the TPM judges.** The verdict of every gate is
+the loader's own comparison; a loader that is not the owner's reports
+what it likes. The code object is the one judgment the loader cannot
+make for itself: sealed under PolicyPCR to PCR 0, 2, 4, 7 and the
+measure register, it opens only for the loader the firmware measured
+into PCR 4, on this machine, with the measurements of the boot it was
+sealed after. The owner compares six digits with a second device before
+typing the passphrase of the disk. The register is capped after the one
+attempt, so nothing later in the boot opens the object again. The disk
+is not sealed to the register (THREAT-MODEL, limit 9).
+
+Workflows `tpm-seal`, `tpm-rotate`, `time-anchor`, `code-seal`; tutorial 21, 22, 24;
 [the-decoy-root](articles/the-decoy-root.md).
 
 ## 10 Cards, rescue, quarantine

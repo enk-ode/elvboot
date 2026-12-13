@@ -91,8 +91,8 @@ __provenance_add2() {
 # @env     ELEBAKE_ARCHIVE_ATTEST_KEY  the openpgp record naming the pinned signer
 #@end
 __provenance_add3() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}" keyid=""
-        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/${key:-.}/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY" keyid=""
+        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/$(optional_get_or_else key '.')/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
         case "$keyid" in
                 ????????????????*) case "$keyid" in *[!0-9A-F]*) keyid="" ;; esac ;;
                 *) keyid="" ;;
@@ -114,11 +114,11 @@ __provenance_add4() {
         if ! test -f "$1.asc"; then
                 why="unsigned: no $1.asc"
         elif test -n "$gh"; then
-                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         else
-                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         fi
-        printf '%s\n' "$status" >>"${LOG_FILE:-/dev/null}"
+        printf '%s\n' "$status" >>"$LOG_FILE"
         fpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $3; exit}')
         pfpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}')
         test -n "$why" || case "$status" in
@@ -315,7 +315,7 @@ ___provenance_dump0() {
                         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" provenance import '$(basename "$r")' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
                 done
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no receipts to dump'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no receipts to dump'"
 }
 
 #@help _provenance_collect0
@@ -357,5 +357,5 @@ _provenance_list1() {
                 n=$((n + 1))
                 printf '#   %6s  %s  %s  %s  %s  %s  %s\n' "$(head -n1 "$r/serial" 2>/dev/null)" "$(head -n1 "$r/restored" 2>/dev/null)" "$(head -n1 "$r/signer" 2>/dev/null | cut -c25-)" "$(head -n1 "$r/dump" 2>/dev/null | cut -c1-12)" "$(head -n1 "$r/bundle" 2>/dev/null | cut -c1-12)" "$(head -n1 "$r/into" 2>/dev/null)" "$(head -n1 "$r/by" 2>/dev/null)"
         done
-        test "${n:-0}" -gt 0 || printf '#   (no receipts -- this database was never the target of an import)\n'
+        test "$n" -gt 0 || printf '#   (no receipts -- this database was never the target of an import)\n'
 }

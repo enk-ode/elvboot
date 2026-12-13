@@ -36,8 +36,8 @@ ___freebsd_prerequisites0() {
 # @see     stage checkout
 #@end
 __freebsd_source_set0() {
-        if test -n "${ELEBAKE_FREEBSD_SRC:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'source repo ${ELEBAKE_FREEBSD_SRC:-} set'"
+        if test -n "$ELEBAKE_FREEBSD_SRC"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'source repo $ELEBAKE_FREEBSD_SRC set'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'freebsd prerequisites: ELEBAKE_FREEBSD_SRC not set -- elebake setenv ELEBAKE_FREEBSD_SRC <path-to-freebsd-src>'"
         fi
@@ -52,10 +52,10 @@ __freebsd_source_set0() {
 # @see     freebsd prerequisites
 #@end
 __freebsd_source_repo0() {
-        if test -d "${ELEBAKE_FREEBSD_SRC:-}/.git"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'source repo ${ELEBAKE_FREEBSD_SRC:-} is a git repository'"
+        if test -d "$ELEBAKE_FREEBSD_SRC/.git"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'source repo $ELEBAKE_FREEBSD_SRC is a git repository'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'freebsd prerequisites: not a git repo: ${ELEBAKE_FREEBSD_SRC:-} (ELEBAKE_FREEBSD_SRC)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'freebsd prerequisites: not a git repo: $ELEBAKE_FREEBSD_SRC (ELEBAKE_FREEBSD_SRC)'"
         fi
 }
 
@@ -68,8 +68,8 @@ __freebsd_source_repo0() {
 # @see     freebsd prerequisites
 #@end
 __freebsd_tools_set0() {
-        if test -n "${ELEBAKE_FREEBSD_PREREQUISITES:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'tool list: ${ELEBAKE_FREEBSD_PREREQUISITES:-}'"
+        if test -n "$ELEBAKE_FREEBSD_PREREQUISITES"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'tool list: $ELEBAKE_FREEBSD_PREREQUISITES'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'freebsd prerequisites: ELEBAKE_FREEBSD_PREREQUISITES not set (environment init <profile>)'"
         fi
@@ -86,11 +86,11 @@ __freebsd_tools_set0() {
 #@end
 __freebsd_tools_installed0() {
         local t="" missing=""
-        for t in ${ELEBAKE_FREEBSD_PREREQUISITES:-}; do
+        for t in $ELEBAKE_FREEBSD_PREREQUISITES; do
                 test -n "$missing" || command -v "$t" > /dev/null 2>&1 || missing="$t"
         done
         if test -z "$missing"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'freebsd prerequisites ok (checked at generation time): ${ELEBAKE_FREEBSD_PREREQUISITES:-}; src: ${ELEBAKE_FREEBSD_SRC:-}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'freebsd prerequisites ok (checked at generation time): $ELEBAKE_FREEBSD_PREREQUISITES; src: $ELEBAKE_FREEBSD_SRC'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'freebsd prerequisites: $missing not found (pkg install $missing?)'"
         fi

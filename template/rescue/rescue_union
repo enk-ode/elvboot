@@ -24,11 +24,17 @@ rcvar="rescue_union_enable"
 start_cmd="rescue_union_start"
 stop_cmd=":"
 
+# The variables of the service, declared to rc.subr(8): load_rc_config sets
+# each to its default where rc.conf names none or an empty one. The paths
+# have no default; where rc.conf names none they are empty. That is settled
+# after load_rc_config: at boot rc.conf is already read into this shell, and
+# an assignment before it would erase what rc.conf says.
+set_rcvar rescue_union_enable NO "Writable memory layers over the rescue root"
+set_rcvar rescue_union_size 1g "Size of the tmpfs that holds the layers"
+set_rcvar rescue_union_base /.rescue-union "Mount point of that tmpfs"
+
 load_rc_config $name
-: ${rescue_union_enable:="NO"}
-: ${rescue_union_paths:=""}
-: ${rescue_union_size:="1g"}
-: ${rescue_union_base:="/.rescue-union"}
+[ "${rescue_union_paths+set}" = set ] || rescue_union_paths=""
 
 rescue_union_start()
 {

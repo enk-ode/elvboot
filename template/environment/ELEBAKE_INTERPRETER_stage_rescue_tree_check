@@ -1,2 +1,2 @@
 sudo sh
-# Act terminal of 'stage rescue verify': the card's tree against the baseline, as root.
+# Act terminal of 'stage rescue verify': the card's tree mounted read-only, compared with the baseline and unmounted, as root.

@@ -24,6 +24,8 @@ elebake stage site mk <stage>                    # the macro into site.mk
 elebake stage make <stage>
 elebake stage earlboot mk <stage> && elebake stage earlboot install <stage>
 elebake stage elvbootd mk <stage> && elebake stage elvbootd install <stage>
+elvboot freeze <stage>                           # a boot with fallen claims leaves a freeze mark: read which class it names, then
+elvboot freeze ack <stage>                       # ... acknowledge, or stage push refuses (no mark: nothing to acknowledge)
 elebake stage push <stage> b
 
 # Boot: the relearned claim passes, PcrBank falls once (new loader).

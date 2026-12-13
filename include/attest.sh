@@ -121,11 +121,11 @@ __attest_signer_pinned2() {
         elif ! test -f "$1.asc"; then
                 why="unsigned: no $1.asc"
         elif test -n "$gh"; then
-                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         else
-                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         fi
-        printf '%s\n' "$status" >>"${LOG_FILE:-/dev/null}"
+        printf '%s\n' "$status" >>"$LOG_FILE"
         fpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $3; exit}')
         pfpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}')
         test -n "$why" || case "$status" in

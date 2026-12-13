@@ -27,6 +27,9 @@ loader.trust.geli.tries	geli_open.c	optional
 loader.trust.tpm.anchor.nv	record.c	optional
 loader.trust.tpm.shutdown.nv	record.c	optional
 loader.trust.tpm.cap.pcr	record.c	optional
+loader.trust.tpm.measure.pcr	code.c	optional
+loader.trust.tpm.code.handle	code.c	optional
+loader.trust.tpm.code.pcrs	code.c	optional
 loader.trust.tpm.witness.nv	measure_disk.c	optional
 loader.trust.storage.gap.max.days	measure_record.c	optional
 loader.trust.clock.skew.s	measure_record.c	optional

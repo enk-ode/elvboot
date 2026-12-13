@@ -161,7 +161,7 @@ ___macro_drop1() {
 __macro_unreferenced1() {
         local type="" label="" defined="" elsev=""
         read -r type label defined elsev 2>/dev/null < "$ELEBAKE_BASE/foundation/macros/$1"
-        if test "${defined:--}" != -; then
+        if test "$(optional_get_or_else defined '-')" != -; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" macro defined unreferenced '$defined'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" macro defined unreferenced '${1%_DIGEST}_EXPECTED'"
@@ -250,7 +250,7 @@ __expectation_fields_valid4() {
 
 #@help ___expectation_add4
 # @command expectation add <expectation> <type> <label> <value>
-# @summary Store a named, reusable expectation: <type> byte | sha256 | string | macro | key; a macro expectation names a macro an arsenal macro record defines (the reference never dangles; the type word dispatches the check); a key expectation names the leaf of a kenv record the loader reads at run time, loader.trust.<gate>.<key> -- for a value that includes the loader itself (PcrBank, LoadedImages) and so cannot be compiled into it; stage kenv learn records it, no build follows. Only for gates of PHASE_KERNEL and later: the loader reads loader.trust.conf after PHASE_LOADER, a key bound earlier finds no value and the claim stays skipped. Then the record is written -- an identical re-add is a no-op, a different one is refused (immutable; drop first)
+# @summary Store a named, reusable expectation: <type> byte | sha256 | string | macro | key; a macro expectation names a macro an arsenal macro record defines (the reference never dangles; the type word dispatches the check); a key expectation names the leaf of a kenv record the loader reads at run time, loader.trust.<gate>.<key> -- for a value that includes the loader itself (PcrBank, LoadedImages) and so cannot be compiled into it; stage kenv learn records it, no build follows. Only for gates of PHASE_KERNEL and later: the loader reads loader.trust.conf after PHASE_LOADER, a key bound earlier finds no value and the claim stays skipped. Then the record is written -- an identical re-add is a no-op, a different one is refused (immutable; drop first). The hash of a sentinel answer is a secret and does not come this way: 'answer add', 'answer file add' and 'answer hash add' write its record from a file
 # @group   foundation
 # @example elebake expectation add fish-0-byte byte AnswerClass 1
 # @see     expectation drop
@@ -258,9 +258,26 @@ __expectation_fields_valid4() {
 # @see     macro add
 #@end
 ___expectation_add4() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation public $(sq "$1") $(sq "$2")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation fields valid $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation $2 exists '$4'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation write $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4")"
+}
+
+#@help __expectation_public2
+# @command expectation public <expectation> <type>
+# @summary The name is not that of a secret expectation (the record's type word is 'secret': the hash of a sentinel answer) and the type asked for is not 'secret': a comment line, else an error line -- a secret never travels as an argument; it is named: secret add, then expectation secret add or answer hash add
+# @group   foundation
+# @internal
+# @see     expectation add
+# @see     answer hash add
+#@end
+__expectation_public2() {
+        if secret_expectation "$1" || test "$2" = secret; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "expectation add: $(printf '%s' "$1" | tr -d "'") holds the hash of a sentinel answer and never travels as an argument (trace, ps, history) -- secret add <basename>, then expectation secret add <name> <label> <basename> | answer hash add <stage> <phase> <loader-gate> <name> <basename> <policy-template>")"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'the expectation names no secret'"
+        fi
 }
 
 #@help _expectation_macro_exists1
@@ -451,19 +468,39 @@ ___expectation_show1() {
 
 #@help _expectation_render_show1
 # @command expectation render show <expectation>
-# @summary Print the display line of one expectation record: its C form: a macro expectation is its macro, the others MEASUREMENT_<TYPE>("label", value)
+# @summary Print the display line of one expectation record: its C form: a macro expectation is its macro, the others MEASUREMENT_<TYPE>("label", value); a secret expectation (the hash of a sentinel answer) is not read and shows as <redacted>
 # @group   foundation
 # @internal
+# @secret  the hash of a sentinel answer: not read here
 # @see     expectation show
 #@end
 _expectation_render_show1() {
         local type="" label="" value=""
-        read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$1"
+        secret_expectation "$1" && type=secret || read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$1"
         case "$type" in
+                secret) printf '# %s: <redacted> (the hash of a sentinel answer; the record holds it)\n' "$1" ;;
                 macro) printf '# %s: %s\n' "$1" "$value" ;;
                 key) printf '# %s: MEASUREMENT_KEY("%s", "%s")\n' "$1" "$label" "$value" ;;
                 *) printf '# %s: MEASUREMENT_%s("%s", %s)\n' "$1" "$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')" "$label" "$value" ;;
         esac
+}
+
+#@help __claim_expectation_fits2
+# @command claim expectation fits <measurement> <expectation>
+# @summary measure_answer measures against a secret expectation only (type word 'secret': the hash of a sentinel answer, stored by 'expectation secret add'), every other measurement against a public one: a comment line, else an error line
+# @group   foundation
+# @internal
+# @see     claim add
+# @see     expectation secret add
+#@end
+__claim_expectation_fits2() {
+        if test "$1" = measure_answer && ! secret_expectation "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'claim add: measure_answer measures against a secret expectation -- $2 is none (expectation secret add; an older record: expectation secret from string)'"
+        elif test "$1" != measure_answer && secret_expectation "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'claim add: $2 is a secret expectation -- only measure_answer measures against it'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'measurement and expectation fit'"
+        fi
 }
 
 #@help __claim_fields_valid5
@@ -493,6 +530,7 @@ __claim_fields_valid5() {
 ___claim_add5() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim fields valid $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4") $(sq "$5")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation exists '$5'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim expectation fits $(sq "$2") '$5'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim write $(sq "$1") $(sq "$2") $(sq "$3") $(sq "$4") $(sq "$5")"
 }
 
@@ -654,15 +692,16 @@ ___claim_show1() {
 
 #@help _claim_render_show1
 # @command claim render show <claim>
-# @summary Print the display line of one claim record: its C form CLAIM(measurement, diagnose|NULL, "publish"|NULL, expectation)
+# @summary Print the display line of one claim record: its C form CLAIM(measurement, diagnose|NULL, "publish"|NULL, expectation); a claim over a secret expectation (the hash of a sentinel answer) shows the want as <redacted>, the record is not read
 # @group   foundation
 # @internal
+# @secret  the hash of a sentinel answer: not read here
 # @see     claim show
 #@end
 _claim_render_show1() {
-        local measurement diagnose publish expectation type label value TYPE exp
+        local measurement="" diagnose="" publish="" expectation="" type="" label="" value="" TYPE="" exp=""
         read -r measurement diagnose publish expectation 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$1"
-        read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$expectation"
+        secret_expectation "$expectation" && type=secret || read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$expectation"
         TYPE=$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')
         test "$diagnose" != - || diagnose=NULL
         test "$publish" = - && publish=NULL || publish="\"$publish\""
@@ -671,7 +710,9 @@ _claim_render_show1() {
                 key) exp="MEASUREMENT_KEY(\"$label\", \"$value\")" ;;
                 *) exp="MEASUREMENT_$TYPE(\"$label\", $value)" ;;
         esac
-        if test "$type" = string; then
+        if test "$type" = secret; then
+                printf '# %s (container form): _m=$(%s <the label of %s>); _want=<redacted>; diagnose %s; publish %s\n' "$1" "$measurement" "$expectation" "$diagnose" "$publish"
+        elif test "$type" = string; then
                 printf '# %s (container form): _m=$(%s %s); _want=%s; diagnose %s; publish %s\n' "$1" "$measurement" "$(sq "$label")" "$(sq "$value")" "$diagnose" "$publish"
         else
                 printf '# %s: CLAIM(%s, %s, %s, %s)\n' "$1" "$measurement" "$diagnose" "$publish" "$exp"
@@ -1140,7 +1181,7 @@ __gate_claim_insert_check3() {
 #@end
 __gate_claim_place3() {
         local n; n=$(grep -c "" "$ELEBAKE_BASE/foundation/gates/$1/claims" 2>/dev/null)
-        if line_pos_ok "$3" "${n:-0}"; then
+        if line_pos_ok "$3" "$(optional_get_or_else n '0')"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim splice '$1' '$2' '$3'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim insert: position $3 out of range (1..$((n + 1)))'"
@@ -1214,7 +1255,8 @@ ___gate_show0() {
 }
 
 #@help ___gate_show1
-# @internal 1-arg sibling of 'gate show': the record exists, then the gate as its emitter writes it, prefixed -- the loader's C form (gate render c) for a gate without a string claim, the container form (gate claims show) for a gate with one: the loader has no MEASUREMENT_STRING
+# @internal 1-arg sibling of 'gate show': the record exists, then the gate as its emitter writes it, prefixed -- the loader's C form (gate render c) for a gate without a string claim, the container form (gate claims show) for a gate with one: the loader has no MEASUREMENT_STRING; a secret expectation (the hash of a sentinel answer) is not read -- its gate takes the container form, which shows <redacted>
+# @secret  the hash of a sentinel answer: not read here
 #@end
 ___gate_show1() {
         local string=no c="" m="" d="" p="" e="" ty="" l="" v=""
@@ -1222,7 +1264,8 @@ ___gate_show1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate render show '$1'"
         for c in $(grep . "$ELEBAKE_BASE/foundation/gates/$1/claims" 2>/dev/null); do
                 read -r m d p e 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$c"
-                read -r ty l v 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$e"
+                ty=""
+                secret_expectation "$e" && string=yes || read -r ty l v 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$e"
                 test "$ty" != string || string=yes
         done
         if test "$string" = yes; then
@@ -1483,7 +1526,7 @@ __policy_trigger_insert_check3() {
 #@end
 __policy_trigger_place3() {
         local n; n=$(grep -c "^trigger " "$ELEBAKE_BASE/foundation/policies/$1" 2>/dev/null)
-        if line_pos_ok "$3" "${n:-0}"; then
+        if line_pos_ok "$3" "$(optional_get_or_else n '0')"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy trigger splice '$1' '$2' '$3'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'policy trigger insert: position $3 out of range (1..$((n + 1)))'"
@@ -1606,12 +1649,16 @@ ___macro_dump0() {
 }
 
 #@help ___expectation_dump0
-# @internal dump block (cat-pinned): one 'expectation add' replay per record
+# @internal dump block (cat-pinned): one 'expectation add' replay per record; a secret expectation (the record's type word is 'secret': the hash of a sentinel answer) is not read: its record travels as a file of the bundle, one 'foundation import expectations <path>' (the dump carries the path, a redacted bundle drops the file and restore comments the line out)
+# @secret  the hash of a sentinel answer: not read; record file -> bundle -> record file, by path
+# @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 #@end
 ___expectation_dump0() {
         local base="$ELEBAKE_BASE" f="" type="" label="" value=""
         for f in "$base"/foundation/expectations/*; do
                 [ -f "$f" ] || continue
+                secret_expectation "${f##*/}" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" foundation import 'expectations' \"\$ELEBAKE_ARCHIVE_BASE/foundation/expectations/${f##*/}\""
+                secret_expectation "${f##*/}" && continue
                 read -r type label value 2>/dev/null < "$f"
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation add '$(basename "$f")' '$type' '$label' '$value'"
         done
@@ -1687,21 +1734,98 @@ _foundation_collect0() {
         return 0
 }
 
-#@help ___answer_hash_add6
-# @command answer hash add <stage> <phase> <loader-gate> <name> <hash> <policy-template>
-# @summary One sentinel answer class in one batch: the hash is 64 hex digits and the template policy exists; then expectation <name> (string, label <loader-gate>, value <hash> = sha256(salt+word) exactly as the loader publishes loader.trust.<loader-gate>.answer), claim <name> over measure_answer, gate <name> with '-' and '.' as '_', policy <name> with the triggers of the template, and the binding to <phase> of <stage>. Assumes the sentinel of <loader-gate> is bound in the loader (sentinel_act, leafs question/salt/display) and the container of <phase> has measure_answer. Names stay neutral (fish-3, not fish-halt): whoever reads the database must not learn the class from the name
+#@help ___foundation_import2
+# @command foundation import <family> <absfile>
+# @summary Import ONE arsenal record from another database as a file: the way a record that holds a secret -- an expectation with the hash of a sentinel answer -- travels in a dump; the line names the path, the running script moves the record. The family is one that travels so (expectations) and the source an absolute path to a record file; then 'foundation import file': the line is checked ('string <loader-gate> <64 hex>'), an identical record is a no-op, a different one is refused (immutable; drop first)
 # @group   foundation
-# @example elebake answer hash add daily-v1 SYSINIT kernellock fish-3 <sha256 hex> react-halt
+# @secret  the hash of a sentinel answer: <absfile> (a record file of the bundle) -> foundation/<family>/<name> (0600), moved by the running script
+# @example elebake foundation import expectations /home/me/restore/foundation/expectations/fish-3
+# @see     foundation dump
+# @see     answer hash add
+#@end
+___foundation_import2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" foundation import family valid $(sq "$1")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" foundation import source valid $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" foundation import file $(sq "$1") $(sq "$2")"
+}
+
+#@help __foundation_import_family_valid1
+# @command foundation import family valid <family>
+# @summary The family is one whose records travel as files (expectations: the records that can hold a secret): a comment line, else an error line -- every other record is its own replay line
+# @group   foundation
+# @internal
+# @see     foundation import
+#@end
+__foundation_import_family_valid1() {
+        if test "$1" = expectations; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'records of $1 travel as files'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'foundation import: only expectations travel as files (the records that hold a secret); every other record is its own replay line'"
+        fi
+}
+
+#@help __foundation_import_source_valid1
+# @command foundation import source valid <absfile>
+# @summary The source is an absolute path without a single quote to a regular file whose name is a record name: a comment line, else an error line
+# @group   foundation
+# @internal
+# @see     foundation import
+#@end
+__foundation_import_source_valid1() {
+        local name="${1##*/}"
+        if test "${1#/}" != "$1" && test "${1%%*\'*}" = "$1" && test -f "$1" && ! test -L "$1" && test -n "$name" && test "${name%%*[!A-Za-z0-9_.-]*}" = "$name"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'record file $1'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'foundation import: no such record file, not absolute, or not a record name: $(printf '%s' "$1" | tr -d "'")'"
+        fi
+}
+
+#@help _foundation_import_file2
+# @command foundation import file <family> <absfile>
+# @summary Act terminal: the script that reads the one line of the record file, checks that it is the record of an answer hash ('secret <label> <64 lower-case hex>'; a bundle made before the type word says 'string' and is taken as well) and writes it as foundation/<family>/<name>, mode 0600 (umask 077 before the write); the same line already there is a note (unchanged), a different one an error and exit 1 (immutable), a line that does not fit an error and exit 1, nothing written
+# @group   foundation
+# @internal
+# @secret  the hash of a sentinel answer: <absfile> -> foundation/<family>/<name>, by the running script (shell builtins only: no process sees it as an argument)
+# @see     foundation import
+#@end
+_foundation_import_file2() {
+        local dst="$ELEBAKE_BASE/foundation/$1/${2##*/}"
+        cat <<EOF
+umask 077
+l=""; b=""; IFS= read -r l < '$2' || :
+t=\${l%% *}; r=\${l#* }; g=\${r%% *}; h=\${r#* }; ok=yes
+case "\$t" in string|secret) ;; *) ok=no ;; esac
+case "\$g" in ''|*[!A-Za-z0-9_.-]*) ok=no ;; esac
+case "\$h" in *[!0-9a-f]*) ok=no ;; esac
+[ "\${#h}" -eq 64 ] || ok=no
+if [ "\$ok" != yes ]; then unset l b t r g h; printf '# Error: %s\\n' 'foundation import: ${2##*/} is not the record of an answer hash (secret <label> <64 lower-case hex>)' >&2; exit 1; fi
+if [ -e '$dst' ]; then IFS= read -r b < '$dst' || :; fi
+if [ -e '$dst' ] && [ "secret \$r" = "\$b" ]; then unset l b t r g h; printf '%s\\n' '# expectation ${2##*/} already stored (unchanged)' >&2
+elif [ -e '$dst' ]; then unset l b t r g h; printf '# Error: %s\\n' 'foundation import: ${2##*/} exists with different content (immutable; drop first)' >&2; exit 1
+else printf 'secret %s\\n' "\$r" > '$dst' && $MODIFY_FILE_PERMS 0600 '$dst' || { unset l b t r g h; printf '# Error: %s\\n' 'foundation import: cannot write ${2##*/}' >&2; exit 1; }
+unset l b t r g h; printf '%s\\n' '# expectation ${2##*/} imported' >&2; fi
+EOF
+}
+
+#@help ___answer_hash_add6
+# @command answer hash add <stage> <phase> <loader-gate> <name> <basename> <policy-template>
+# @summary One sentinel answer class in one batch, its hash named, not given: <basename> is what 'secret add' kept, its line is the hash, 64 lower-case hex digits = sha256(salt+word) exactly as the loader publishes loader.trust.<loader-gate>.answer. The command line names the secret, the running script moves the line into the record and the kept file goes -- the hash is in no argument, no trace, no history. The names are record names, the secret is at hand, the template policy exists; then expectation <name> (string, label <loader-gate>, the hash), claim <name> over measure_answer, gate <name> with '-' and '.' as '_', policy <name> with the triggers of the template, and the binding to <phase> of <stage>. Assumes the sentinel of <loader-gate> is bound in the loader (sentinel_act, leafs question/salt/display) and the container of <phase> has measure_answer. Names stay neutral (fish-3, not fish-halt): whoever reads the database must not learn the class from the name
+# @group   foundation
+# @secret  the hash of the answer: .tmp/secret/<basename> (secret add) -> foundation/expectations/<name> (0600), moved by the running script; 'stage earlboot mk' and 'stage elvbootd mk' move it on into the hooks, which hold it in clear
+# @example elebake answer hash add daily-v1 SYSINIT kernellock fish-3 fish-3-hash react-halt
 # @see     answer add
 # @see     answer file add
 # @see     answer drop
 # @see     answer show
+# @see     secret add
+# @see     expectation secret add
 #@end
 ___answer_hash_add6() {
         local g; g=$(printf '%s' "$4" | tr '.-' '__')
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hash valid '$5'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer name valid $(sq "$4") $(sq "$3")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret exists $(sq "$5")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy exists '$6'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation add '$4' string '$3' '$5'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation secret add '$4' '$3' '$5'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim add '$4' measure_answer - - '$4'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate add '$g'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim add '$g' '$4'"
@@ -1710,19 +1834,125 @@ ___answer_hash_add6() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy add '$1' '$2' '$4'"
 }
 
-#@help __answer_hash_valid1
-# @command answer hash valid <hash>
-# @summary The hash is 64 lower-case hex digits, sha256 of salt+word: a comment line, else an error line
+#@help ___expectation_secret_add3
+# @command expectation secret add <name> <label> <basename>
+# @summary Store a secret expectation -- the hash of a sentinel answer, 64 lower-case hex digits = sha256(salt+word) -- named, not given: <basename> is what 'secret add' kept. The names are record names and the secret is at hand; then the running script writes 'secret <label> <hash>' as foundation/expectations/<name> (0600) -- the type word 'secret' is what tells every display, check and dump that the value is none to print -- or finds the record unchanged -- and the kept file goes. 'expectation add' is the form for public values; the hash is in no argument, no trace, no history
+# @group   foundation
+# @secret  the hash of the answer: .tmp/secret/<basename> (secret add) -> foundation/expectations/<name> (0600), moved by the running script; the kept file is removed
+# @example elebake expectation secret add fish-3 kernellock fish-3-hash
+# @see     secret add
+# @see     expectation add
+# @see     answer hash add
+#@end
+___expectation_secret_add3() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer name valid $(sq "$1") $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret exists $(sq "$3")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation secret write '$1' '$2' '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret drop '$3'"
+}
+
+#@help __answer_name_valid2
+# @command answer name valid <name> <loader-gate>
+# @summary The class name and the loader gate are record names (letters, digits, _ . -): a comment line, else an error line -- both land in a quoted shell line and in the record
 # @group   foundation
 # @internal
 # @see     answer hash add
 #@end
-__answer_hash_valid1() {
-        if printf '%s\n' "$1" | grep -qx '[0-9a-f]\{64\}'; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'hash of 64 hex digits'"
+__answer_name_valid2() {
+        local both="$1$2"
+        if test -n "$1" && test -n "$2" && test "$1" != . && test "$1" != .. && test "${both%%*[!A-Za-z0-9_.-]*}" = "$both"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'answer class $1 of gate $2 named'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer hash add: hash must be 64 lower-case hex digits (sha256 of salt+word)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer: the class name and the loader gate are record names (letters, digits, _ . -)'"
         fi
+}
+
+#@help ___expectation_secret_from_string0
+# @command expectation secret from string
+# @summary Give every answer hash of this database its type word: each expectation that a claim measures with measure_answer and whose record still says 'string <label> <hash>' (written before the type word existed) is rewritten to 'secret <label> <hash>' by a running script, file to file. Run it once after the upgrade; a record that says 'secret' already is left alone
+# @group   foundation
+# @secret  the hashes of the sentinel answers: rewritten in place by the running script (shell builtins, no argument, nothing printed)
+# @example elebake expectation secret from string
+# @see     expectation secret add
+#@end
+___expectation_secret_from_string0() {
+        local e="" lines=0
+        for e in $(awk '$1 == "measure_answer" { print $4 }' "$ELEBAKE_BASE"/foundation/claims/* 2>/dev/null | sort -u); do
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation secret mark '$e'"
+                lines=$((lines + 1))
+        done
+        test "$lines" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no claim measures measure_answer: nothing to rewrite'"
+}
+
+#@help _expectation_secret_mark1
+# @command expectation secret mark <name>
+# @summary Act terminal: the script that reads the record of the expectation and, where its type word is 'string', writes it again with the type word 'secret' (a new file under umask 077, then renamed over the record); 'secret' already is a note, anything else an error and exit 1
+# @group   foundation
+# @internal
+# @secret  the hash of the answer: foundation/expectations/<name> -> the same record, by the running script (shell builtins only)
+# @see     expectation secret from string
+#@end
+_expectation_secret_mark1() {
+        cat <<EOF
+umask 077
+l=""; IFS= read -r l < '$ELEBAKE_BASE/foundation/expectations/$1' || :
+case "\$l" in
+'secret '*) unset l; printf '%s\\n' '# expectation $1 says secret already (unchanged)' >&2 ;;
+'string '*) printf 'secret %s\\n' "\${l#string }" > '$ELEBAKE_BASE/foundation/expectations/$1.new' && mv -f '$ELEBAKE_BASE/foundation/expectations/$1.new' '$ELEBAKE_BASE/foundation/expectations/$1' || { unset l; rm -f '$ELEBAKE_BASE/foundation/expectations/$1.new'; printf '# Error: %s\\n' 'expectation secret from string: cannot rewrite $1' >&2; exit 1; }
+  unset l; printf '%s\\n' '# expectation $1: type word secret' >&2 ;;
+*) unset l; printf '# Error: %s\\n' 'expectation secret from string: $1 is no string record -- the answer hash of a measure_answer claim is one' >&2; exit 1 ;;
+esac
+EOF
+}
+
+#@help __expectation_secret_write3
+# @command expectation secret write <name> <label> <basename>
+# @summary The expectation record is there already: rewrite to 'expectation secret same', else to 'expectation secret record'
+# @group   foundation
+# @internal
+# @see     answer hash add
+#@end
+__expectation_secret_write3() {
+        if test -e "$ELEBAKE_BASE/foundation/expectations/$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation secret same '$1' '$2' '$3'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation secret record '$1' '$2' '$3'"
+        fi
+}
+
+#@help _expectation_secret_same3
+# @command expectation secret same <name> <label> <basename>
+# @summary Act terminal: the script that compares the record with 'secret <label> <line of the kept secret>' -- identical is a note (unchanged), different an error and exit 1 (records are immutable; answer drop first). The lines stay in the script
+# @group   foundation
+# @internal
+# @secret  the hash of the answer: read by the running script from .tmp/secret/<basename> and from the record, compared there, printed nowhere
+# @see     answer hash add
+#@end
+_expectation_secret_same3() {
+        cat <<EOF
+h=""; b=""; IFS= read -r h < '$ELEBAKE_BASE/.tmp/secret/$3' || :; IFS= read -r b < '$ELEBAKE_BASE/foundation/expectations/$1' || :
+if [ -n "\$h" ] && [ "secret $2 \$h" = "\$b" ]; then unset h b; printf '%s\\n' '# expectation $1 already stored (unchanged)' >&2
+else unset h b; printf '# Error: %s\\n' 'expectation secret add: $1 exists with different content (immutable; answer drop first)' >&2; exit 1; fi
+EOF
+}
+
+#@help _expectation_secret_record3
+# @command expectation secret record <name> <label> <basename>
+# @summary Act terminal: the script that reads the line of the kept secret, checks that it is 64 lower-case hex digits and writes 'secret <label> <hash>' as foundation/expectations/<name>, mode 0600 (umask 077 before the write); a line that does not fit is an error and exit 1, nothing written
+# @group   foundation
+# @internal
+# @secret  the hash of the answer: .tmp/secret/<basename> -> foundation/expectations/<name>, by the running script (shell builtins only: no process sees it as an argument)
+# @see     answer hash add
+#@end
+_expectation_secret_record3() {
+        cat <<EOF
+umask 077
+h=""; IFS= read -r h < '$ELEBAKE_BASE/.tmp/secret/$3' || :
+case "\$h" in *[!0-9a-f]*) h="" ;; esac
+if [ "\${#h}" -ne 64 ]; then unset h; printf '# Error: %s\\n' 'expectation secret add: the secret $3 must be 64 lower-case hex digits (sha256 of salt+word)' >&2; exit 1; fi
+printf 'secret %s %s\\n' '$2' "\$h" > '$ELEBAKE_BASE/foundation/expectations/$1' && $MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/foundation/expectations/$1' || { unset h; printf '# Error: %s\\n' 'expectation secret add: cannot write expectation $1' >&2; exit 1; }
+unset h; printf '%s\\n' '# expectation $1 stored (the hash of a sentinel answer)' >&2
+EOF
 }
 
 #@help ___answer_triggers_copy2
@@ -1744,18 +1974,21 @@ ___answer_triggers_copy2() {
 
 #@help ___answer_add5
 # @command answer add <stage> <phase> <loader-gate> <name> <policy-template>
-# @summary Add one sentinel answer class with the word read HIDDEN from the terminal when the batch runs -- twice, both must match -- and hashed with the stage's salt (stage kenv add <stage> loader.trust.<loader-gate>.salt <hex>). The word reaches neither argv, trace, history, the batch text nor the generator: the running script leaves only sha256(salt+word) in a file of the database, the next line lifts it into 'answer hash add' and removes the file. Write the word down BEFORE typing it (inventory, paper): the database keeps only the hash
+# @summary Add one sentinel answer class with the word read HIDDEN from the terminal when the batch runs -- twice, both must match -- and hashed with the stage's salt (stage kenv random <stage> loader.trust.<loader-gate>.salt 16). Neither the word nor its hash reaches argv, trace, history, the batch text or the generator: the running script leaves sha256(salt+word) as the kept secret answer-<name> (.tmp/secret, 0600), 'answer hash add' moves it from there into the record, and the file goes. Write the word down BEFORE typing it (inventory, paper): the database keeps only the hash
 # @group   foundation
+# @secret  the word: /dev/tty -> the running script -> sha256 on stdin; gone with the script
+# @secret  the hash of the answer: sha256 -> .tmp/secret/answer-<name> (0600) -> foundation/expectations/<name> (0600), by name; the kept file is removed
 # @example elebake answer add daily-v1 SYSINIT kernellock fish-3 react-halt
 # @see     answer hash add
 # @see     answer file add
 #@end
 ___answer_add5() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer name valid $(sq "$4") $(sq "$3")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer salt exists '$1' '$3'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" policy exists '$5'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer word hash '$1' '$3' '$4'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hashed add '$1' '$2' '$3' '$4' '$5'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hash add '$1' '$2' '$3' '$4' 'answer-$4' '$5'"
 }
 
 #@help __answer_salt_exists2
@@ -1769,42 +2002,29 @@ __answer_salt_exists2() {
         if test -s "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.salt"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'salt of $2 in stage $1 recorded'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer add: no salt -- stage kenv add $1 loader.trust.$2.salt <hex> first'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer add: no salt -- stage kenv random $1 loader.trust.$2.salt 16 first'"
         fi
 }
 
 #@help _answer_word_hash3
 # @command answer word hash <stage> <loader-gate> <name>
-# @summary Act terminal: the script that asks for the word twice on /dev/tty with echo off, refuses empty or differing entries, hashes salt+word with sha256 (the salt read from the stage's record by the script) and writes the hash to .tmp/answer/<name> of the database -- the word never leaves the script
+# @summary Act terminal: the script that asks for the word twice on /dev/tty with echo off, refuses empty or differing entries, hashes salt+word with sha256 (the salt read from the stage's record by the script) and writes the hash as the kept secret .tmp/secret/answer-<name> of the database (directory 0700, file 0600: umask 077 before the write) -- the word never leaves the script
 # @group   foundation
 # @internal
+# @secret  the word: /dev/tty -> the running script -> sha256 on stdin; gone with the script
+# @secret  the salt: stage/<stage>/kenv/loader.trust.<loader-gate>.salt -> sha256 on stdin, by the running script
+# @secret  the hash of the answer: sha256 -> .tmp/secret/answer-<name> (0600); 'answer hash add' takes it on by name
 # @see     answer add
 #@end
 _answer_word_hash3() {
         cat <<EOF
-{ : < /dev/tty; } 2>/dev/null || { printf '# Error: %s\\n' 'answer add: needs a terminal to read the word hidden -- use answer hash add' >&2; exit 1; }
+{ : < /dev/tty; } 2>/dev/null || { printf '# Error: %s\\n' 'answer add: needs a terminal to read the word hidden -- use answer file add, or secret add and answer hash add' >&2; exit 1; }
+umask 077
 printf 'Answer for $3 (hidden): ' > /dev/tty; stty -echo < /dev/tty; IFS= read -r a < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty
 printf 'Again: ' > /dev/tty; stty -echo < /dev/tty; IFS= read -r b < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty
 [ -n "\$a" ] && [ "\$a" = "\$b" ] || { unset a b; printf '# Error: %s\\n' 'answer add: the two entries differ or are empty -- nothing done' >&2; exit 1; }
-mkdir -p '$ELEBAKE_BASE/.tmp/answer' && chmod 0700 '$ELEBAKE_BASE/.tmp/answer' && printf '%s%s' "\$(head -1 '$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.salt')" "\$a" | sha256 -q > '$ELEBAKE_BASE/.tmp/answer/$3'; unset a b
+mkdir -p '$ELEBAKE_BASE/.tmp/secret' && chmod 0700 '$ELEBAKE_BASE/.tmp/secret' && printf '%s%s' "\$(head -1 '$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.salt')" "\$a" | sha256 -q > '$ELEBAKE_BASE/.tmp/secret/answer-$3'; unset a b
 EOF
-}
-
-#@help __answer_hashed_add5
-# @command answer hashed add <stage> <phase> <loader-gate> <name> <policy-template>
-# @summary The hash file .tmp/answer/<name> the word script left is there: rewrite to 'answer hash add ... <hash> ...' and remove the file, else an error line
-# @group   foundation
-# @internal
-# @see     answer add
-#@end
-__answer_hashed_add5() {
-        local hash=""
-        hash=$(sed -n 1p "$ELEBAKE_BASE/.tmp/answer/$4" 2>/dev/null); rm -f "$ELEBAKE_BASE/.tmp/answer/$4"
-        if printf '%s\n' "$hash" | grep -qx '[0-9a-f]\{64\}'; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hash add '$1' '$2' '$3' '$4' '$hash' '$5'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer add: no hash for $4 (the word script left none)'"
-        fi
 }
 
 #@help ___answer_drop3
@@ -1825,8 +2045,10 @@ ___answer_drop3() {
 
 #@help ___answer_file_add4
 # @command answer file add <stage> <phase> <loader-gate> <file>
-# @summary Roll out every answer class of a table file, one line per class '<name> <policy-template> <word...>' (the word is the rest of the line, spaces kept; no word = the empty answer; '#' lines and blank lines skipped): the file is readable by its owner only and the salt exists; then per class line 'answer line hash' (the word hashed when the batch runs, into .tmp/answer/<name>) and 'answer hashed add' (the hash lifted into 'answer hash add') -- the words reach only the running script, never argv, trace, the batch text or the generator. The file IS the written place of the words: keep it on a tmpfs while typing, encrypt and print it, then remove it (rm -P)
+# @summary Roll out every answer class of a table file, one line per class '<name> <policy-template> <word...>' (the word is the rest of the line, spaces kept; no word = the empty answer; '#' lines and blank lines skipped): the file is named by its absolute path and readable by its owner only, and the salt exists; then per class line 'answer line hash' (the word hashed when the batch runs, into the kept secret answer-<name>: .tmp/secret, 0600) and 'answer hash add' (the hash moved from there into the record, the kept file gone) -- words and hashes reach only the running scripts, never argv, trace, the batch text or the generator's output. The file IS the written place of the words: keep it on a tmpfs while typing, encrypt and print it, then remove it (rm -P)
 # @group   foundation
+# @secret  the words: <file> (yours, 0600) -> the running script -> sha256 on stdin; in no argument, no output
+# @secret  the hashes of the answers: sha256 -> .tmp/secret/answer-<name> (0600) -> foundation/expectations/<name> (0600), by name; the kept files are removed
 # @example elebake answer file add daily-v1 SYSINIT kernellock /tmp/ram/sentinel-illyria.txt
 # @see     answer file drop
 # @see     answer line hash
@@ -1834,44 +2056,33 @@ ___answer_drop3() {
 #@end
 ___answer_file_add4() {
         local name="" tmpl="" word="" n=0 lines=0
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer file private '$4'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret file private $(sq "$4")"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer salt exists '$1' '$3'"
         while read -r name tmpl word || [ -n "$name" ]; do
                 n=$((n + 1))
                 [ -n "$name" ] && [ "${name#\#}" = "$name" ] || continue
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer line hash '$1' '$3' '$name' '$4' '$n'"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hashed add '$1' '$2' '$3' '$name' '$tmpl'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer hash add '$1' '$2' '$3' '$name' 'answer-$name' '$tmpl'"
                 lines=$((lines + 1))
         done 2>/dev/null < "$4"
         unset word
         test "$lines" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer file add: no class lines in $4'"
 }
 
-#@help __answer_file_private1
-# @command answer file private <file>
-# @summary The file is readable and by its owner only (mode ?00): a comment line, else an error line
-# @group   foundation
-# @internal
-# @see     answer file add
-#@end
-__answer_file_private1() {
-        if test -r "$1" && stat -f %Lp "$1" | grep -qx ".00"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'table $1 readable by its owner only'"
-        else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'answer file add: $1 must be readable by its owner only (chmod 0600)'"
-        fi
-}
-
 #@help _answer_line_hash5
 # @command answer line hash <stage> <loader-gate> <name> <file> <line>
-# @summary Act terminal: the script that takes the word from line <line> of the table (the rest after name and template, spaces kept), hashes salt+word with sha256 and writes the hash to .tmp/answer/<name> of the database; the word stays in the running script
+# @summary Act terminal: the script that takes the word from line <line> of the table (the rest after name and template, spaces kept), hashes salt+word with sha256 and writes the hash as the kept secret .tmp/secret/answer-<name> of the database (directory 0700, file 0600: umask 077 before the write); the word stays in the running script
 # @group   foundation
 # @internal
+# @secret  the word: <file> -> sed -> sha256 on stdin, inside the running script; in no argument, no output
+# @secret  the salt: stage/<stage>/kenv/loader.trust.<loader-gate>.salt -> sha256 on stdin, by the running script
+# @secret  the hash of the answer: sha256 -> .tmp/secret/answer-<name> (0600); 'answer hash add' takes it on by name
 # @see     answer file add
 #@end
 _answer_line_hash5() {
         cat <<EOF
-mkdir -p '$ELEBAKE_BASE/.tmp/answer' && chmod 0700 '$ELEBAKE_BASE/.tmp/answer' && printf '%s%s' "\$(head -1 '$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.salt')" "\$(sed -n '$5p' '$4' | sed 's/^[[:space:]]*[^[:space:]]*[[:space:]]*[^[:space:]]*[[:space:]]*//')" | sha256 -q > '$ELEBAKE_BASE/.tmp/answer/$3'
+umask 077
+mkdir -p '$ELEBAKE_BASE/.tmp/secret' && chmod 0700 '$ELEBAKE_BASE/.tmp/secret' && printf '%s%s' "\$(head -1 '$ELEBAKE_BASE/stage/$1/kenv/loader.trust.$2.salt')" "\$(sed -n '$5p' '$4' | sed 's/^[[:space:]]*[^[:space:]]*[[:space:]]*[^[:space:]]*[[:space:]]*//')" | sha256 -q > '$ELEBAKE_BASE/.tmp/secret/answer-$3'
 EOF
 }
 
@@ -1884,7 +2095,7 @@ EOF
 #@end
 ___answer_file_drop3() {
         local name="" rest="" lines=0
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer file private '$3'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" secret file private $(sq "$3")"
         while read -r name rest || [ -n "$name" ]; do
                 [ -n "$name" ] && [ "${name#\#}" = "$name" ] || continue
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer drop '$1' '$2' '$name'"
@@ -1942,7 +2153,7 @@ __answer_policy_show2() {
         gate=$(sed -n 's/^gate //p' "$ELEBAKE_BASE/foundation/policies/$2" 2>/dev/null)
         claim=$(sed -n 1p "$ELEBAKE_BASE/foundation/gates/$gate/claims" 2>/dev/null)
         read -r measurement rest 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$claim"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer class show '${measurement:-none}' '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" answer class show '$(optional_get_or_else measurement 'none')' '$1' '$2'"
 }
 
 #@help __answer_class_show3
@@ -1967,7 +2178,7 @@ __answer_class_show_measure_answer2() {
         local bound="" trig="" line=""
         bound=$(grep -lx "$2" "$ELEBAKE_BASE/stage/$1/phases"/* 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
         trig=$(sed -n 's/^trigger //p' "$ELEBAKE_BASE/foundation/policies/$2" 2>/dev/null | tr '\n' ' '); trig=${trig% }
-        line=$(printf '%-14s %-10s %s' "$2" "${bound:-unbound}" "${trig:-(no triggers)}")
+        line=$(printf '%-14s %-10s %s' "$2" "$(optional_get_or_else bound 'unbound')" "$(optional_get_or_else trig '(no triggers)')")
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log $(sq "$line")"
 }
 
@@ -1982,7 +2193,7 @@ __answer_class_show_measure_answer_matched2() {
         local bound="" trig="" line=""
         bound=$(grep -lx "$2" "$ELEBAKE_BASE/stage/$1/phases"/* 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
         trig=$(sed -n 's/^trigger //p' "$ELEBAKE_BASE/foundation/policies/$2" 2>/dev/null | tr '\n' ' '); trig=${trig% }
-        line=$(printf '%-14s %-10s %s' "$2" "${bound:-unbound}" "${trig:-(no triggers)} (catch-all)")
+        line=$(printf '%-14s %-10s %s' "$2" "$(optional_get_or_else bound 'unbound')" "$(optional_get_or_else trig '(no triggers)') (catch-all)")
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log $(sq "$line")"
 }
 

@@ -52,20 +52,78 @@ _stage_list0() {
                 test -L "$d/attest-key" && test -e "$d/attest-key" && ak=$(basename "$(readlink "$d/attest-key")")
                 printf '#   %-14s %-16s %-9s %-6s %s/%s\n' "$name" "$id" "$pop" "$sig" "$sk" "$ak"
         done
-        test "${n:-0}" -gt 0 || printf '#   (no stages -- stage add <name>)\n'
+        test "$n" -gt 0 || printf '#   (no stages -- stage add <name>)\n'
 }
 
 #@help ___stage_add1
-# @command stage add <stage>
-# @summary Create a named stage (workspace for one boot tree): the name is a record name; then 'stage add new' -- IDEMPOTENT, an existing stage is left untouched (a replayed dump must never mint a fresh id and bend the name symlink)
+# @command stage add <stage> [<parent>]
+# @summary Create a named stage (workspace for one boot tree): the name is a record name; then 'stage mint new' -- IDEMPOTENT, an existing stage is left untouched (a replayed dump must never mint a fresh id and bend the name symlink). With <parent>: a ONE-TIME copy of another stage -- the parent exists; then 'stage fork': the parent's elements are dumped as their own replay commands, written for the new name, and replayed (stage dump records: filter, key bindings, media, checkout, phases, prerequisites, baselines, disks, witnesses, leaves, inventory, marker, rescue, quarantine, the boot tree). No inheritance: after the copy the two stages share nothing but the database's foundation (policies, gates, claims), and the parent stays what it was -- the way back. Not copied: the metadata (the fork's own), the worktree (stage checkout), obj and destdir (the first build), backups, hooks (stage earlboot mk, stage elvbootd mk). IDEMPOTENT: an existing stage is left untouched, nothing is copied over it
 # @group   stage
+# @param   parent  the stage copied from
+# @completion parent stage
 # @example elebake stage add daily-v1
+# @example elebake stage add daily-v2 daily-v1
 # @see     stage list
 # @see     stage checkout
+# @see     stage rebuild
 #@end
 ___stage_add1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage name valid '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage add new '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage mint new '$1'"
+}
+
+#@help ___stage_add2
+# @internal 2-arg sibling of 'stage add': the name is a record name, the parent exists, then 'stage fork'
+#@end
+___stage_add2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage name valid '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage fork '$1' '$2'"
+}
+
+#@help __stage_fork2
+# @command stage fork <stage> <parent>
+# @summary No stage of that name yet: rewrite to 'stage fork mint <stage> <parent>'; else a note line (idempotent add, nothing copied)
+# @group   stage
+# @internal
+# @completion parent stage
+# @see     stage add
+#@end
+__stage_fork2() {
+        if test ! -L "$ELEBAKE_BASE/stage/$1"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage fork mint '$1' '$2'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" note 'stage $1 already exists (idempotent add, nothing copied from $2)'"
+        fi
+}
+
+#@help ___stage_fork_mint2
+# @command stage fork mint <stage> <parent>
+# @summary The fork: 'stage mint <stage>' (a record of its own); 'stage dump records <parent> <stage>' (the parent's elements as their own replay commands, written for the new name) into .tmp/fork-<stage> of the database; 'restore replay' of that file against this database (fail-fast: a fork half applied must not end as a success; the base elements the dump names are here); 'stage fork clean' removes the file
+# @group   stage
+# @internal
+# @completion parent stage
+# @see     stage add
+# @see     stage dump records
+# @see     restore replay
+#@end
+___stage_fork_mint2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage mint '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump records '$2' '$1' > '$ELEBAKE_BASE/.tmp/fork-$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore replay '$ELEBAKE_BASE/.tmp/fork-$1' '$ELEBAKE_BASE'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage fork clean '$1'"
+}
+
+#@help _stage_fork_clean1
+# @command stage fork clean <stage>
+# @summary Act terminal: the dump file of the fork (.tmp/fork-<stage>) goes
+# @group   stage
+# @internal
+# @see     stage add
+#@end
+_stage_fork_clean1() {
+        printf '%s\n' "$MODIFY_FILE_REMOVE '$ELEBAKE_BASE/.tmp/fork-$1'"
+        emit_note "stage $1: the parent's records replayed"
 }
 
 #@help __stage_name_valid1
@@ -85,14 +143,14 @@ __stage_name_valid1() {
         fi
 }
 
-#@help __stage_add_new1
-# @command stage add new <stage>
+#@help __stage_mint_new1
+# @command stage mint new <stage>
 # @summary No stage of that name yet: rewrite to 'stage mint <stage>', else a note line (idempotent add)
 # @group   stage
 # @internal
 # @see     stage add
 #@end
-__stage_add_new1() {
+__stage_mint_new1() {
         if test ! -L "$ELEBAKE_BASE/stage/$1"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage mint '$1'"
         else
@@ -160,8 +218,8 @@ __stage_boot_file_exists2() {
 # @see     stage edit
 #@end
 __stage_editor_set0() {
-        if test -n "${ELEBAKE_EDITOR:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'editor ${ELEBAKE_EDITOR:-} pinned'"
+        if test -n "$ELEBAKE_EDITOR"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'editor $ELEBAKE_EDITOR pinned'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage edit: ELEBAKE_EDITOR not set (environment init <profile>)'"
         fi
@@ -908,17 +966,18 @@ __stage_sign_pkcs11_complete1() {
 _stage_sign_pkcs11_run1() {
         local uri="" cert=""
         uri=$(head -n1 "$ELEBAKE_BASE/stage/$1/sign-key/uri" 2>/dev/null); cert=$(head -n1 "$ELEBAKE_BASE/stage/$1/sign-key/cert" 2>/dev/null)
-        emit_note "elebake stage sign '$1' (Authenticode via pkcs11 token, bridge ${ELEBAKE_PKCS11_BRIDGE:-})"
+        emit_note "elebake stage sign '$1' (Authenticode via pkcs11 token, bridge $ELEBAKE_PKCS11_BRIDGE)"
         printf '%s\n' "printf 'Token PIN (hidden): ' > /dev/tty"
         printf '%s\n' "stty -echo < /dev/tty; IFS= read -r pin < /dev/tty; stty echo < /dev/tty; printf '\\n' > /dev/tty"
-        printf '%s\n' "pf=\$(mktemp) && chmod 600 \"\$pf\" && printf '%s\\n' \"\$pin\" > \"\$pf\" && unset pin || exit 1"
-        if test "${ELEBAKE_PKCS11_BRIDGE:-}" = engine; then
+        printf '%s\n' "pf=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; trap 'rm -f \"\$pf\"' EXIT INT TERM"
+        printf '%s\n' "chmod 600 \"\$pf\" && printf '%s\\n' \"\$pin\" > \"\$pf\" && unset pin || exit 1"
+        if test "$ELEBAKE_PKCS11_BRIDGE" = engine; then
                 printf '%s\n' "osslsigncode sign \\"
-                printf '%s\n' "  -pkcs11engine '${ELEBAKE_PKCS11_ENGINE:-}' \\"
+                printf '%s\n' "  -pkcs11engine '$ELEBAKE_PKCS11_ENGINE' \\"
         else
                 printf '%s\n' "OPENSSL_MODULES='$(dirname "$ELEBAKE_PKCS11_PROVIDER")' osslsigncode sign \\"
         fi
-        printf '%s\n' "  -pkcs11module '${ELEBAKE_PKCS11_MODULE:-}' \\"
+        printf '%s\n' "  -pkcs11module '$ELEBAKE_PKCS11_MODULE' \\"
         printf '%s\n' "  -key '$uri' \\"
         printf '%s\n' "  -certs '$cert' \\"
         printf '%s\n' "  -in '$ELEBAKE_BASE/stage/$1/boot/loader.efi' \\"
@@ -1032,8 +1091,8 @@ ___stage_recheckout2() {
 _stage_worktree_remove1() {
         local wt=""
         wt=$(readlink "$ELEBAKE_BASE/stage/$1/work" 2>/dev/null)
-        printf '%s\n' "git -C '${ELEBAKE_FREEBSD_SRC:-}' worktree remove --force '$wt' || exit 1"
-        printf '%s\n' "git -C '${ELEBAKE_FREEBSD_SRC:-}' worktree prune"
+        printf '%s\n' "git -C '$ELEBAKE_FREEBSD_SRC' worktree remove --force '$wt' || exit 1"
+        printf '%s\n' "git -C '$ELEBAKE_FREEBSD_SRC' worktree prune"
         printf '%s\n' "$MODIFY_FILE_REMOVE '$ELEBAKE_BASE/stage/$1/work'"
         printf '%s\n' "printf '# Removed the worktree of %s (%s)\\n' '$1' '$wt' >&2"
 }
@@ -1049,13 +1108,13 @@ _stage_worktree_remove1() {
 _stage_worktree2() {
         local wt="" commit=""
         wt="$ELEBAKE_ROOT/worktree/$(basename "$(readlink "$ELEBAKE_BASE/stage/$1")")"
-        commit=$(git -C "${ELEBAKE_FREEBSD_SRC:-}" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null)
+        commit=$(git -C "$ELEBAKE_FREEBSD_SRC" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null)
         if test -z "$commit"; then
-                printf '%s\n' "printf '# Error: stage checkout %s: %s names no commit in %s\\n' '$1' '$2' '${ELEBAKE_FREEBSD_SRC:-}' >&2; exit 1"
+                printf '%s\n' "printf '# Error: stage checkout %s: %s names no commit in %s\\n' '$1' '$2' '$ELEBAKE_FREEBSD_SRC' >&2; exit 1"
                 return 0
         fi
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_ROOT/worktree'"
-        printf '%s\n' "git -C '${ELEBAKE_FREEBSD_SRC:-}' worktree add --detach '$wt' '$commit' || exit 1"
+        printf '%s\n' "git -C '$ELEBAKE_FREEBSD_SRC' worktree add --detach '$wt' '$commit' || exit 1"
         printf '%s\n' "$MODIFY_LINK_FORCE '$wt' '$ELEBAKE_BASE/stage/$1/work'"
         printf '%s\n' "echo '$commit' > '$ELEBAKE_BASE/stage/$1/checkout'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/stage/$1/checkout'"
@@ -1139,7 +1198,7 @@ _stage_reset1() {
 # @summary The isolated stand/ build: the trust anchor in the worktree (stage trust) first -- the cheapest check, local to the stage -- then foundation.c rendered from the stage's bindings (stage foundation make: what the owner bound is in the binary, a stage that binds nothing gets empty tables and a loader that boots like stock), then site.mk where the stage has baselines (stage site present: a loader compiled without it takes every expectation as none and measures nothing), then the toolchain, the build gate (keys bound), clean, then one 'stage build stand <stage> <component>' per curated component
 # @group   stage
 # @env     ELEBAKE_STAND_BUILD_SUBDIRS  curated components in SUBDIR_DEPEND order (see the template)
-# @env     ELEBAKE_MAKEARGS  extra make(1) arguments per component (e.g. -j16); empty = none
+# @env     ELEBAKE_MAKEARGS  extra make(1) arguments per component; elebake passes no option of its own, make(1) reads /etc/src.conf as well. Required for this loader: WITH_BEARSSL=yes WITHOUT_LOADER_IA32=yes (see the template); -jN is the owner's decision
 # @example elebake stage build daily-v1
 # @see     stage make
 # @see     stage install
@@ -1199,10 +1258,10 @@ __stage_site_present1() {
 #@end
 ___stage_build_stand1() {
         local sd=""
-        for sd in ${ELEBAKE_STAND_BUILD_SUBDIRS:-}; do
+        for sd in $ELEBAKE_STAND_BUILD_SUBDIRS; do
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage build stand '$1' '$sd'"
         done
-        test -n "${ELEBAKE_STAND_BUILD_SUBDIRS:-}" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage build stand: ELEBAKE_STAND_BUILD_SUBDIRS not set (environment init <profile>)'"
+        test -n "$ELEBAKE_STAND_BUILD_SUBDIRS" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage build stand: ELEBAKE_STAND_BUILD_SUBDIRS not set (environment init <profile>)'"
 }
 
 #@help ___stage_build_stand2
@@ -1244,7 +1303,7 @@ __stage_stand_component_exists2() {
 #@end
 _stage_build_stand_run2() {
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/obj'"
-        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work/stand/$2' ${ELEBAKE_MAKEARGS:-}"
+        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work/stand/$2' $ELEBAKE_MAKEARGS"
 }
 
 #@help ___stage_make1
@@ -1273,10 +1332,10 @@ ___stage_make1() {
 #@end
 ___stage_install1() {
         local sd=""
-        for sd in ${ELEBAKE_STAND_INSTALL_SUBDIRS:-}; do
+        for sd in $ELEBAKE_STAND_INSTALL_SUBDIRS; do
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage install '$1' '$sd'"
         done
-        test -n "${ELEBAKE_STAND_INSTALL_SUBDIRS:-}" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage install: ELEBAKE_STAND_INSTALL_SUBDIRS not set (environment init <profile>)'"
+        test -n "$ELEBAKE_STAND_INSTALL_SUBDIRS" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage install: ELEBAKE_STAND_INSTALL_SUBDIRS not set (environment init <profile>)'"
 }
 
 #@help ___stage_install2
@@ -1329,8 +1388,8 @@ ___stage_build_kernel1() {
 # @see     stage install kernel
 #@end
 __stage_kernconf_set0() {
-        if test -n "${ELEBAKE_KERNCONF:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'KERNCONF ${ELEBAKE_KERNCONF:-}'"
+        if test -n "$ELEBAKE_KERNCONF"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'KERNCONF $ELEBAKE_KERNCONF'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'ELEBAKE_KERNCONF not set (elebake setenv ELEBAKE_KERNCONF GENERIC)'"
         fi
@@ -1345,10 +1404,10 @@ __stage_kernconf_set0() {
 # @see     stage build kernel
 #@end
 __stage_kernconf_exists1() {
-        if test -f "$ELEBAKE_BASE/stage/$1/work/sys/amd64/conf/${ELEBAKE_KERNCONF:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'KERNCONF ${ELEBAKE_KERNCONF:-} in the checkout of $1'"
+        if test -f "$ELEBAKE_BASE/stage/$1/work/sys/amd64/conf/$ELEBAKE_KERNCONF"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'KERNCONF $ELEBAKE_KERNCONF in the checkout of $1'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage build kernel $1: no such KERNCONF in this checkout: ${ELEBAKE_KERNCONF:-}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage build kernel $1: no such KERNCONF in this checkout: $ELEBAKE_KERNCONF'"
         fi
 }
 
@@ -1363,7 +1422,7 @@ __stage_kernconf_exists1() {
 #@end
 _stage_build_kernel_run1() {
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/obj'"
-        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work' ${ELEBAKE_MAKEARGS:-} buildkernel KERNCONF='${ELEBAKE_KERNCONF:-}'"
+        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work' $ELEBAKE_MAKEARGS buildkernel KERNCONF='$ELEBAKE_KERNCONF'"
 }
 
 #@help ___stage_install_kernel1
@@ -1513,9 +1572,9 @@ ___stage_kernel_show1() {
 _stage_kernel_lines1() {
         local v=""
         v=$(strings -n 20 "$ELEBAKE_BASE/stage/$1/boot/kernel/kernel" 2>/dev/null | grep -m1 '@(#)FreeBSD')
-        printf '# kernel of stage %s: %s\n' "$1" "${v:-(none in boot/kernel -- stage install kernel, stage include)}"
+        printf '# kernel of stage %s: %s\n' "$1" "$(optional_get_or_else v '(none in boot/kernel -- stage install kernel, stage include)')"
         v=$(strings -n 20 /boot/kernel/kernel 2>/dev/null | grep -m1 '@(#)FreeBSD')
-        printf '# kernel of the running root: %s\n' "${v:-(none under /boot/kernel)}"
+        printf '# kernel of the running root: %s\n' "$(optional_get_or_else v '(none under /boot/kernel)')"
         printf '# boot environments (bectl list):\n'
         bectl list 2>/dev/null | sed 's/^/#   /'
 }
@@ -1531,7 +1590,7 @@ _stage_kernel_lines1() {
 #@end
 _stage_install_kernel_run1() {
         printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/stage/$1/destdir/boot'"
-        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work' ${ELEBAKE_MAKEARGS:-} installkernel KERNCONF='${ELEBAKE_KERNCONF:-}' INSTALL=\"install -U\" DESTDIR='$ELEBAKE_BASE/stage/$1/destdir'"
+        printf '%s\n' "MAKEOBJDIRPREFIX='$ELEBAKE_BASE/stage/$1/obj' make -C '$ELEBAKE_BASE/stage/$1/work' $ELEBAKE_MAKEARGS installkernel KERNCONF='$ELEBAKE_KERNCONF' INSTALL=\"install -U\" DESTDIR='$ELEBAKE_BASE/stage/$1/destdir'"
 }
 
 #@help ___stage_loader2
@@ -1918,7 +1977,7 @@ _stage_filter_prune_rm1() {
                 printf '%s\n' "rm -rf '$e'"
                 n=$((n + 1))
         done
-        test "${n:-0}" -gt 0 || emit_note "stage filter prune '$1': no orphaned entries"
+        test "$n" -gt 0 || emit_note "stage filter prune '$1': no orphaned entries"
         test "$n" -eq 0 || emit_note "stage filter prune '$1': $n orphaned entries removed from boot/ (stage filter orphaned lists what is left)"
 }
 
@@ -2375,7 +2434,7 @@ ___stage_collect0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage collect '${l##*/}'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no stages to collect'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no stages to collect'"
 }
 
 
@@ -2978,7 +3037,7 @@ ___stage_boot_tree4() {
         if ! gpart list "$disk" > /dev/null 2>&1 || test "$type" = freebsd-zfs; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage boot tree record '$1' '$2' '$3' '$4'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage boot tree: gpt/$3 on $disk is ${type:-no partition labelled so} -- the pool lives on a freebsd-zfs partition (ls /dev/gpt; gpart show -l $disk)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage boot tree: gpt/$3 on $disk is $(optional_get_or_else type 'no partition labelled so') -- the pool lives on a freebsd-zfs partition (ls /dev/gpt; gpart show -l $disk)'"
         fi
 }
 
@@ -3671,7 +3730,7 @@ _stage_marker_nvram2() {
         mfile=$(head -n1 "$ELEBAKE_BASE/stage/$1/marker/file" 2>/dev/null)
         emit_note "elebake stage marker write '$1' ($bootvar$(test "$2" = keep || printf ', NEW value: %s' "$2"))"
         printf '%s\n' "g=8be4df61-93ca-11d2-aa0d-00e098032b8c; v='$bootvar'"
-        printf '%s\n' "t=\$(mktemp) || exit 1"
+        printf '%s\n' "new=''; t=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; trap 'rm -f \"\$t\" \"\$new\"' EXIT INT TERM"
         printf '%s\n' "efivar --no-name --name \"\$g-\$v\" --binary > \"\$t\" 2>/dev/null || { printf '# Error: cannot read %s (root? entry present?)\\n' \"\$v\" >&2; exit 1; }"
         printf '%s\n' "size=\$(wc -c < \"\$t\" | tr -d ' ')"
         printf '%s\n' "[ \"\$size\" -gt 8 ] || { printf '# Error: %s too short for an EFI_LOAD_OPTION\\n' \"\$v\" >&2; exit 1; }"
@@ -3688,7 +3747,7 @@ _stage_marker_nvram2() {
                 printf '%s\n' "m=\$(cat '$mfile' 2>/dev/null); [ -n \"\$m\" ] || { printf '# Error: marker value file %s is empty or unreadable -- stage marker write $1 new mints one\\n' '$mfile' >&2; exit 1; }"
                 printf '%s\n' "printf '# restoring the known marker from %s\\n' '$mfile' >&2"
         fi
-        printf '%s\n' "new=\$(mktemp) || exit 1"
+        printf '%s\n' "new=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1"
         printf '%s\n' "dd if=\"\$t\" of=\"\$new\" bs=1 count=\"\$off\" 2>/dev/null"
         printf '%s\n' "printf 'RC %s' \"\$m\" >> \"\$new\""
         printf '%s\n' "dd if=/dev/zero bs=1 count=1 2>/dev/null >> \"\$new\""
@@ -3743,7 +3802,7 @@ __stage_marker_rotate1() {
 
 #@help ___stage_site_mk1
 # @command stage site mk <stage>
-# @summary Write local/site.mk of the stage's checkout: the stage and its checkout exist; the header, then the measured parts (board, keys, marker, origin, disks) and the baselines appended in file order to site.mk.new; the install (rendered, clean, placed) and the report. Run under sudo: the key store, the marker and the origin are EFI variables
+# @summary Write local/site.mk of the stage's checkout: the stage and its checkout exist; site.mk.new made empty with mode 0600; the header, then the measured parts (board, keys, marker, origin, disks) and the public baselines appended in file order to site.mk.new, the secret baselines (*_SECRET, *_DURESS, *_SALT) appended by a running script from their records -- they pass through no command line and no output; the install (rendered, clean, placed) and the report. Run under sudo: the key store, the marker and the origin are EFI variables
 # @group   provisioning
 # @example elebake stage site mk daily-v1
 # @see     stage site mk report
@@ -3754,16 +3813,29 @@ ___stage_site_mk1() {
         local f="$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local/site.mk"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk header '$1' > '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk fresh '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk header '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk board '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk keys '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk marker '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk origin '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk disks '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk baselines '$1' >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk secrets '$1' '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage inventory make '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk install '$1' '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage site mk report '$1' '$f'"
+}
+
+#@help _stage_site_mk_fresh1
+# @command stage site mk fresh <file>
+# @summary Act terminal: <file>.new removed and made anew, empty, readable by its owner only (umask 077) -- every part is appended to it, and it will hold the stage's secrets
+# @group   provisioning
+# @internal
+# @see     stage site mk
+#@end
+_stage_site_mk_fresh1() {
+        printf '%s\n' "rm -f '$1.new' && ( umask 077 && : > '$1.new' ) || { printf '# Error: %s\\n' 'stage site mk: cannot make $1.new' >&2; exit 1; }"
 }
 
 #@help _stage_site_mk_header1
@@ -3806,7 +3878,7 @@ EOF
 #@end
 _stage_site_mk_keys1() {
         cat <<EOF
-kt=\$(mktemp -d) || exit 1
+kt=\$(mktemp -d '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1
 efivar --no-name --name '8be4df61-93ca-11d2-aa0d-00e098032b8c-PK' --binary > "\$kt/1" 2>/dev/null && efivar --no-name --name '8be4df61-93ca-11d2-aa0d-00e098032b8c-KEK' --binary > "\$kt/2" 2>/dev/null && efivar --no-name --name 'd719b2cb-3d3a-4596-a3bc-dad00e67656f-db' --binary > "\$kt/3" 2>/dev/null && test -s "\$kt/1" && test -s "\$kt/2" && test -s "\$kt/3" || { rm -rf "\$kt"; printf '# Error: %s\\n' "stage site mk $1: cannot read PK/KEK/db (run the batch in a context that can, e.g. sudo)" >&2; exit 1; }
 hk=\$(cat "\$kt/1" "\$kt/2" "\$kt/3" | sha256 -q); rm -rf "\$kt"; meas=\$(kenv loader.trust.bootlock.keys.sha256 2>/dev/null)
 test -z "\$meas" || test "\$meas" = "\$hk" || { printf '# Error: %s\\n' "stage site mk $1: key store hash disagrees: loader \$meas vs here \$hk" >&2; exit 1; }
@@ -3839,7 +3911,7 @@ __stage_site_mk_marker1() {
 #@end
 _stage_site_mk_marker_measure2() {
         cat <<EOF
-kt=\$(mktemp -d) || exit 1; hm=''
+kt=\$(mktemp -d '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; hm=''
 if efivar --no-name --name '8be4df61-93ca-11d2-aa0d-00e098032b8c-$2' --binary > "\$kt/opt" 2>/dev/null && off=\$(od -An -tu1 "\$kt/opt" | awk -f '$ELEBAKE_TEMPLATE_DIR/awk/optdata-offset.awk'); then opt=\$(dd if="\$kt/opt" bs=1 skip="\$off" 2>/dev/null | tr -d '\\000'); m=\${opt##* }; test -n "\$m" && test "\$m" != RC && hm=\$(printf '%s' "\$m" | sha256 -q); fi
 rm -rf "\$kt"
 test -n "\$hm" || { printf '%s\\n' "# site mk $1: boot marker $2 not readable -- BootMarker stays asleep" >&2; exit 0; }
@@ -3850,17 +3922,18 @@ EOF
 
 #@help _stage_site_mk_origin1
 # @command stage site mk origin <stage>
-# @summary Act terminal: the script that reads the current boot entry (efibootmgr -v, needs root), takes the GPT partition it loads from, hashes it and prints the LOADER_TRUST_ORIGIN_DIGEST line; an unreadable origin is a note on stderr, nothing on stdout -- LoadOrigin stays asleep
+# @summary Act terminal: the script that reads BootCurrent and the Boot#### variable it names (efivar, needs root), takes the GPT partition of its Hard Drive node (template/awk/loadoption-origin.awk over the file path list), hashes its GUID text and prints the LOADER_TRUST_ORIGIN_DIGEST line; an unreadable origin is a note on stderr, nothing on stdout -- LoadOrigin stays asleep
 # @group   provisioning
 # @internal
+# @env     ELEBAKE_TEMPLATE_DIR  the template directory (the awk program)
 # @see     stage site mk
 #@end
 _stage_site_mk_origin1() {
         cat <<EOF
-ho=''; bootcur=\$(efibootmgr -v 2>/dev/null | sed -n 's/^ *BootCurrent: *//p' | head -1)
-test -z "\$bootcur" || oline=\$(efibootmgr -v 2>/dev/null | grep -A3 "^[ +*]*Boot\${bootcur}[^0-9]" | grep -o 'GPT,[0-9a-fA-F-]*' | head -1)
-test -z "\${oline:-}" || ho=\$(printf '%s' "\${oline#GPT,}" | tr 'A-F' 'a-f' | sha256 -q)
-test -n "\$ho" || { printf '%s\\n' "# site mk $1: boot origin not readable (efibootmgr) -- LoadOrigin stays asleep" >&2; exit 0; }
+kt=\$(mktemp -d '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1; ho=''
+if efivar --no-name --name '8be4df61-93ca-11d2-aa0d-00e098032b8c-BootCurrent' --binary > "\$kt/cur" 2>/dev/null && cur=\$(od -An -tu1 "\$kt/cur" | awk 'NF == 2 { printf "%04X", \$1 + \$2 * 256 }') && test -n "\$cur" && efivar --no-name --name "8be4df61-93ca-11d2-aa0d-00e098032b8c-Boot\$cur" --binary > "\$kt/opt" 2>/dev/null && guid=\$(od -An -tu1 "\$kt/opt" | awk -f '$ELEBAKE_TEMPLATE_DIR/awk/loadoption-origin.awk'); then ho=\$(printf '%s' "\$guid" | sha256 -q); fi
+rm -rf "\$kt"
+test -n "\$ho" || { printf '%s\\n' "# site mk $1: boot origin not readable (efivar: BootCurrent, its Boot#### variable, a Hard Drive node with a GPT signature) -- LoadOrigin stays asleep" >&2; exit 0; }
 printf "CFLAGS.foundation.c += -DLOADER_TRUST_ORIGIN_DIGEST='%s'\\n" "\$(printf '%s' "\$ho" | sed 's/\\(..\\)/0x\\1,/g; s/,\$//')"
 EOF
 }
@@ -3912,7 +3985,7 @@ __stage_site_mk_clean1() {
 
 #@help _stage_site_mk_place2
 # @command stage site mk place <stage> <file>
-# @summary Act terminal: move <file>.new to <file>, give it to the stage's owner (a sudo run must not leave root's file behind) and say so
+# @summary Act terminal: <file>.new gets mode 0600 and is moved to <file> (it holds the stage's secrets), then goes to the stage's owner (a sudo run must not leave root's file behind); a failed move is an error and exit 1
 # @group   provisioning
 # @internal
 # @see     stage site mk install
@@ -3920,7 +3993,9 @@ __stage_site_mk_clean1() {
 _stage_site_mk_place2() {
         local owner=""
         owner=$(stat -f %Su "$ELEBAKE_BASE/stage/$1/" 2>/dev/null)
-        printf '%s\n' "mv -f '$2.new' '$2' && chown '${owner:-$(id -un)}' '$2' 2>/dev/null || true"
+        test -n "$owner" || owner=$(id -un)
+        printf '%s\n' "chmod 0600 '$2.new' && mv -f '$2.new' '$2' || { printf '# Error: %s\\n' 'stage site mk: cannot place $2' >&2; exit 1; }"
+        printf '%s\n' "chown '$owner' '$2' 2>/dev/null || true"
         printf '%s\n' "printf '# site.mk written for stage %s -- rebuild + sign + deploy to arm it\\n' '$1' >&2"
 }
 
@@ -4018,39 +4093,59 @@ ___stage_dump_complete_all0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump complete '${l##*/}'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "# (no stages to dump)"
+        test "$n" -gt 0 || printf '%s\n' "# (no stages to dump)"
 }
 
 #@help ___stage_dump_complete1
-# @command stage dump complete <stage>
-# @summary The complete dump of one stage, the full description: record (stage add + metadata), filter, keys, media, checkout, work, the bindings, prerequisites, baselines, disks, witnesses, conf, hooks, marker, backups, every file of boot/, the idempotent rebuild lines
+# @internal 1-arg sibling of 'stage dump complete': the stage under its own name, 'stage dump complete <stage> <stage>'
+#@end
+___stage_dump_complete1() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump complete '$1' '$1'"
+}
+
+#@help ___stage_dump_complete2
+# @command stage dump complete <stage> [<as>]
+# @summary The complete dump of one stage, the full description, written for the stage name <as>: the record (stage add + metadata), the records (stage dump records), then what belongs to this one stage in this one place -- the work link, the backups, the idempotent rebuild lines
 # @group   stage
 # @internal
 # @see     stage dump
+# @see     stage dump records
 #@end
-___stage_dump_complete1() {
-        printf '%s\n' "# stage '$1' (complete)"
+___stage_dump_complete2() {
+        printf '%s\n' "# stage '$2' (complete)"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump add '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump filter '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump keys '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump media '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump checkout '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump work '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump phases '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump prereqs '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump baselines '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump disks '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump witness '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump kenv '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump hooks '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump marker '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump backup '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump rescue '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump quarantine '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot complete '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump rebuild '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump add '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump records '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump work '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump backup '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump rebuild '$1' '$2'"
+}
+
+#@help ___stage_dump_records2
+# @command stage dump records <stage> <as>
+# @summary The elements a stage consists of, each as its own replay commands written for the stage name <as>: filter, keys, media, checkout, the bindings, prerequisites, baselines, disks, witnesses, leaves, inventory, hooks, marker, rescue, quarantine, every file of boot/. THE one list of a stage's elements: the complete dump adds the record and what is bound to one place (work, backups, rebuild), 'stage add <stage> <parent>' replays exactly this
+# @group   stage
+# @internal
+# @see     stage dump complete
+# @see     stage add
+#@end
+___stage_dump_records2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump filter '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump keys '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump media '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump checkout '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump phases '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump prereqs '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump baselines '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump disks '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump witness '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump kenv '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump inventory '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump hooks '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump marker '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump rescue '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump quarantine '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot complete '$1' '$2'"
 }
 
 #@help ___stage_dump_minimized_all0
@@ -4067,7 +4162,7 @@ ___stage_dump_minimized_all0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump minimized '${l##*/}'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "# (no stages to dump)"
+        test "$n" -gt 0 || printf '%s\n' "# (no stages to dump)"
 }
 
 #@help ___stage_dump_minimized1
@@ -4080,13 +4175,13 @@ ___stage_dump_minimized_all0() {
 ___stage_dump_minimized1() {
         printf '%s\n' "# stage '$1' (minimized)"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump add '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump filter '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump keys '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump media '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump checkout '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump backup '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot minimized '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump add '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump filter '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump keys '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump media '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump checkout '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump backup '$1' '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot minimized '$1' '$1'"
 }
 
 #@help __stage_dump2
@@ -4096,22 +4191,22 @@ __stage_dump2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage dump: unknown strategy $1 (complete | minimized)'"
 }
 
-#@help ___stage_dump_add1
-# @command stage dump add <stage>
+#@help ___stage_dump_add2
+# @command stage dump add <stage> <as>
 # @summary The record of the stage as replay: 'stage add' and the import of its metadata
 # @group   stage
 # @internal
 # @see     stage dump
 # @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 #@end
-___stage_dump_add1() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage add '$1'"
-        test -e "$ELEBAKE_BASE/stage/$1/metadata" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/metadata\""
-        test -e "$ELEBAKE_BASE/stage/$1/metadata" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no metadata yet'"
+___stage_dump_add2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage add '$2'"
+        test -e "$ELEBAKE_BASE/stage/$1/metadata" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/metadata\""
+        test -e "$ELEBAKE_BASE/stage/$1/metadata" || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no metadata yet'"
 }
 
-#@help ___stage_dump_boot_complete1
-# @command stage dump boot complete <stage>
+#@help ___stage_dump_boot_complete2
+# @command stage dump boot complete <stage> <as>
 # @summary Dump block: the stage's boot/ as ONE 'stage import tree <stage> boot <archive boot>' line (the bundle's MANIFEST already vouches for every file; a line per file cost ~1100 batches in the rescue probe), then the skeleton -- the bundle carries files only, so every EMPTY directory of the tree is one 'stage import <stage> <dir>' line after it (the tree copy replaces the directory, the skeleton lands behind it)
 # @group   stage
 # @internal
@@ -4119,45 +4214,45 @@ ___stage_dump_add1() {
 # @see     stage dump
 # @see     stage import tree
 #@end
-___stage_dump_boot_complete1() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot tree '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot skeleton '$1'"
+___stage_dump_boot_complete2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot tree '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage dump boot skeleton '$1' '$2'"
 }
 
-#@help __stage_dump_boot_tree1
-# @command stage dump boot tree <stage>
+#@help __stage_dump_boot_tree2
+# @command stage dump boot tree <stage> <as>
 # @summary The stage has a boot tree: the one 'stage import tree <stage> boot <archive boot>' line, else a comment line
 # @group   stage
 # @internal
 # @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 # @see     stage dump boot complete
 #@end
-__stage_dump_boot_tree1() {
+__stage_dump_boot_tree2() {
         if test -d "$ELEBAKE_BASE/stage/$1/boot"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import tree '$1' 'boot' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/boot\""
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import tree '$2' 'boot' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/boot\""
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no boot tree'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no boot tree'"
         fi
 }
 
-#@help ___stage_dump_boot_skeleton1
-# @command stage dump boot skeleton <stage>
+#@help ___stage_dump_boot_skeleton2
+# @command stage dump boot skeleton <stage> <as>
 # @summary The empty directories of the stage's boot tree (found now, sorted), one 'stage import <stage> <dir>' line each; none is a comment line
 # @group   stage
 # @internal
 # @see     stage dump boot complete
 #@end
-___stage_dump_boot_skeleton1() {
+___stage_dump_boot_skeleton2() {
         local d="" n=0
         for d in $(find "$ELEBAKE_BASE/stage/$1/boot" -type d -empty 2>/dev/null | LC_ALL=C sort); do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '${d#"$ELEBAKE_BASE/stage/$1/"}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '${d#"$ELEBAKE_BASE/stage/$1/"}'"
                 n=$((n + 1))
         done
-        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'the boot tree of $1 has no empty directory'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'the boot tree of $2 has no empty directory'"
 }
 
-#@help ___stage_dump_boot_minimized1
-# @command stage dump boot minimized <stage>
+#@help ___stage_dump_boot_minimized2
+# @command stage dump boot minimized <stage> <as>
 # @summary The rescue subset of the stage's boot/: the directories boot and boot/kernel, then every file minimized_keep admits (loader, signed loader, loader.conf, manifest pair, the kernel modules), sorted
 # @group   stage
 # @internal
@@ -4165,135 +4260,135 @@ ___stage_dump_boot_skeleton1() {
 # @env     ELEBAKE_ARCHIVE_BASE  the prefix the emitted paths are written against
 # @env     ELEBAKE_TEMPLATE_DIR  the shipped filter tables: filter/minimized.keep decides what travels
 #@end
-___stage_dump_boot_minimized1() {
+___stage_dump_boot_minimized2() {
         local dir="" f="" rel=""
         for dir in boot boot/kernel; do
-                test -d "$ELEBAKE_BASE/stage/$1/$dir" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '$dir'"
+                test -d "$ELEBAKE_BASE/stage/$1/$dir" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '$dir'"
         done
         find "$ELEBAKE_BASE/stage/$1/boot" \( -type f -o -type l \) 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
                 rel=${f#"$ELEBAKE_BASE/stage/$1/"}
                 printf '%s\n' "\"\$ELEBAKE_ARCHIVE_BASE\"/.staging/_/$rel" | awk -v strategy=minimized -v drop=/dev/null -v keep="$ELEBAKE_TEMPLATE_DIR/filter/minimized.keep" -f "$ELEBAKE_TEMPLATE_DIR/awk/filter.awk" | grep -qv '^#' || continue
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '$(dirname "$rel")' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '$(dirname "$rel")' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
         done
 }
 
-#@help ___stage_dump_filter1
-# @internal dump block (cat-pinned): one 'stage filter add' replay per curated entry; no filter is a comment line
+#@help ___stage_dump_filter2
+# @internal dump block (cat-pinned): one 'stage filter add' replay per curated entry; no filter is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_filter1() {
+___stage_dump_filter2() {
         local f="" n=0
         grep . "$ELEBAKE_BASE/stage/$1/filter" 2>/dev/null | while IFS= read -r f; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage filter add '$1' $(sq "$f")"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage filter add '$2' $(sq "$f")"
         done
         n=$(grep -c . "$ELEBAKE_BASE/stage/$1/filter" 2>/dev/null)
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no filter'"
+        test "$(optional_get_or_else n '0')" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no filter'"
 }
 
-#@help ___stage_dump_keys1
-# @internal dump block (cat-pinned): the sign-/attest-key bindings as replays (the link target is ../../<backend>/<key>); no binding is a comment line
+#@help ___stage_dump_keys2
+# @internal dump block (cat-pinned): the sign-/attest-key bindings as replays (the link target is ../../<backend>/<key>); no binding is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_keys1() {
+___stage_dump_keys2() {
         local slot="" target="" n=0
         for slot in sign-key attest-key; do
                 test -L "$ELEBAKE_BASE/stage/$1/$slot" || continue
                 n=$((n + 1))
                 target=$(readlink "$ELEBAKE_BASE/stage/$1/$slot")
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage $(printf '%s' "$slot" | tr '-' ' ') '$1' '$(basename "$(dirname "$target")")' '$(basename "$target")'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage $(printf '%s' "$slot" | tr '-' ' ') '$2' '$(basename "$(dirname "$target")")' '$(basename "$target")'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 binds no key'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 binds no key'"
 }
 
-#@help ___stage_dump_checkout1
-# @internal dump block (cat-pinned): the checkout ref as base element; none is a comment line
+#@help ___stage_dump_checkout2
+# @internal dump block (cat-pinned): the checkout ref as base element; none is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_checkout1() {
+___stage_dump_checkout2() {
         if test -f "$ELEBAKE_BASE/stage/$1/checkout" || test -L "$ELEBAKE_BASE/stage/$1/checkout"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/checkout\""
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/checkout\""
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no checkout'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no checkout'"
         fi
 }
 
-#@help ___stage_dump_work1
-# @internal dump block (cat-pinned): the work symlink as base element, with the re-anchor note as dump comments; none is a comment line
+#@help ___stage_dump_work2
+# @internal dump block (cat-pinned): the work symlink as base element, with the re-anchor note as dump comments; none is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_work1() {
+___stage_dump_work2() {
         if test -L "$ELEBAKE_BASE/stage/$1/work"; then
                 printf '%s\n' "# work symlink still points into THIS source tree; re-anchor"
-                printf '%s\n' "# later with: stage checkout $1 \$(cat checkout) (new worktree)"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/work\""
+                printf '%s\n' "# later with: stage checkout $2 \$(cat checkout) (new worktree)"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '.' \"\$ELEBAKE_ARCHIVE_BASE/stage/$1/work\""
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no worktree'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no worktree'"
         fi
 }
 
-#@help ___stage_dump_phases1
-# @internal dump block (cat-pinned): one check-free append replay per phase binding (the checks ran at the original binding; foundation check re-verifies before emission -- a dump must restore even when the worktree is gone); no binding is a comment line
+#@help ___stage_dump_phases2
+# @internal dump block (cat-pinned): one check-free append replay per phase binding (the checks ran at the original binding; foundation check re-verifies before emission -- a dump must restore even when the worktree is gone); no binding is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_phases1() {
+___stage_dump_phases2() {
         local f="" p="" n=0
         for f in "$ELEBAKE_BASE/stage/$1"/phases/*; do
                 test -f "$f" || continue
                 grep . "$f" | while IFS= read -r p; do
-                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy append '$1' '${f##*/}' '$p'"
+                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy append '$2' '${f##*/}' '$p'"
                 done
         done
         n=$(cat "$ELEBAKE_BASE/stage/$1"/phases/* 2>/dev/null | grep -c .)
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 binds no policy'"
+        test "$(optional_get_or_else n '0')" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 binds no policy'"
 }
 
-#@help ___stage_dump_prereqs1
-# @internal dump block (cat-pinned): the per-stage prerequisites lists as idempotent adds; none is a comment line
+#@help ___stage_dump_prereqs2
+# @internal dump block (cat-pinned): the per-stage prerequisites lists as idempotent adds; none is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_prereqs1() {
+___stage_dump_prereqs2() {
         local kind="" p="" n=0
         for kind in exist verify; do
                 grep . "$ELEBAKE_BASE/stage/$1/prereqs/$kind" 2>/dev/null | while IFS= read -r p; do
-                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage prerequisites add '$1' '$kind' $(sq "$p")"
+                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage prerequisites add '$2' '$kind' $(sq "$p")"
                 done
         done
         n=$(cat "$ELEBAKE_BASE/stage/$1"/prereqs/* 2>/dev/null | grep -c .)
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 lists no prerequisites'"
+        test "$(optional_get_or_else n '0')" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 lists no prerequisites'"
 }
 
-#@help ___stage_dump_marker1
-# @internal dump block (cat-pinned): the marker records as base elements (never a 'stage marker' replay -- that would write NVRAM); none is a comment line
+#@help ___stage_dump_marker2
+# @internal dump block (cat-pinned): the marker records as base elements (never a 'stage marker' replay -- that would write NVRAM); none is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_marker1() {
+___stage_dump_marker2() {
         local f="" n=0
         for f in "$ELEBAKE_BASE/stage/$1"/marker/*; do
                 test -f "$f" || test -L "$f" || continue
                 n=$((n + 1))
-                test "$n" -gt 1 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'marker'"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' 'marker' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
+                test "$n" -gt 1 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'marker'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' 'marker' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 records no marker'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 records no marker'"
 }
 
-#@help ___stage_dump_backup1
-# @internal dump block (cat-pinned): the backup/ tree, STRUCTURE FIRST (every directory, find walks top-down so parents precede children), then one base element per file; none is a comment line
+#@help ___stage_dump_backup2
+# @internal dump block (cat-pinned): the backup/ tree, STRUCTURE FIRST (every directory, find walks top-down so parents precede children), then one base element per file; none is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_backup1() {
+___stage_dump_backup2() {
         local f="" n=0
         find "$ELEBAKE_BASE/stage/$1/backup" -type d 2>/dev/null | while IFS= read -r f; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '${f#"$ELEBAKE_BASE/stage/$1/"}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '${f#"$ELEBAKE_BASE/stage/$1/"}'"
         done
         find "$ELEBAKE_BASE/stage/$1/backup" \( -type f -o -type l \) 2>/dev/null | while IFS= read -r f; do
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$1' '$(dirname "${f#"$ELEBAKE_BASE/stage/$1/"}")' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage import '$2' '$(dirname "${f#"$ELEBAKE_BASE/stage/$1/"}")' \"\$ELEBAKE_ARCHIVE_BASE/${f#"$ELEBAKE_BASE/"}\""
         done
         n=$(find "$ELEBAKE_BASE/stage/$1/backup" -type d 2>/dev/null | wc -l | tr -d ' ')
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has no backups'"
+        test "$(optional_get_or_else n '0')" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has no backups'"
 }
 
-#@help ___stage_dump_rebuild1
-# @internal dump block (cat-pinned): close the stage: 'stage rebuild <stage>' when the source had obj/ or destdir/ (what the dump does not move); on a database without the worktree the rebuild says how to re-anchor instead of failing; nothing built is a comment line
+#@help ___stage_dump_rebuild2
+# @internal dump block (cat-pinned): close the stage: 'stage rebuild <stage>' when the source had obj/ or destdir/ (what the dump does not move); on a database without the worktree the rebuild says how to re-anchor instead of failing; nothing built is a comment line; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_rebuild1() {
+___stage_dump_rebuild2() {
         if test -n "$(ls -A "$ELEBAKE_BASE/stage/$1/obj" 2>/dev/null)" || test -n "$(ls -A "$ELEBAKE_BASE/stage/$1/destdir" 2>/dev/null)"; then
-                printf '%s\n' "# rebuild of stage '$1' (artifacts are not moved)"
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rebuild '$1'"
+                printf '%s\n' "# rebuild of stage '$2' (artifacts are not moved)"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rebuild '$2'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $1 has nothing built'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'stage $2 has nothing built'"
         fi
 }
 
@@ -4338,16 +4433,16 @@ ___stage_rebuild_run1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage install '$1'"
 }
 
-#@help ___stage_dump_media1
-# @internal dump block (cat-pinned): device and boot-tree replays per medium record
+#@help ___stage_dump_media2
+# @internal dump block (cat-pinned): device and boot-tree replays per medium record; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_media1() {
+___stage_dump_media2() {
         local m="" d="$ELEBAKE_BASE/stage/$1"
         for m in "$d"/media/*/; do
                 test -f "$m/node" || continue
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage device '$1' '$(basename "$m")' '$(head -n1 "$m/node")' '$(head -n1 "$m/mountpoint")'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage device '$2' '$(basename "$m")' '$(head -n1 "$m/node")' '$(head -n1 "$m/mountpoint")'"
                 test -f "$m/gptlabel" || continue
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage boot tree '$1' '$(basename "$m")' '$(head -n1 "$m/gptlabel")' '$(head -n1 "$m/dataset")'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage boot tree '$2' '$(basename "$m")' '$(head -n1 "$m/gptlabel")' '$(head -n1 "$m/dataset")'"
         done
 }
 

@@ -37,8 +37,9 @@
 
 #@help ___stage_earlboot_mk1
 # @command stage earlboot mk <stage>
-# @summary Generate the earlboot rc.d script of the stage into its hooks/earlboot: the stage and its checkout exist, the bound measurements' demands on the boot tree are met (stage require <stage> earlboot), then header, constants, state, tools, the catalog functions, the prologue, the phases SYSINIT and MOUNTED in that order, the footer, and the install. Assumes: the record LOADER_TRUST_WORD_SECRET is present when a word claim or handover is bound; mac_bootlock keeps loader.trust.* immutable; the script is installed with 'stage earlboot install' and covered by mac_veriexec
+# @summary Generate the earlboot rc.d script of the stage into its hooks/earlboot: the stage and its checkout exist, the bound measurements' demands on the boot tree are met (stage require <stage> earlboot), then header, constants, state, tools, the catalog functions, the prologue, the phases SYSINIT and MOUNTED in that order, the footer, the secrets filled in by path ('stage secrets fill': the hashes of the sentinel answers, from their records into the rendered file), and the install. Assumes: the record LOADER_TRUST_WORD_SECRET is present when a word claim or handover is bound; mac_bootlock keeps loader.trust.* immutable; the script is installed with 'stage earlboot install' and covered by mac_veriexec
 # @group   foundation
+# @secret  the hashes of the sentinel answers: not in this batch's output -- the render prints a mark, 'stage secrets fill' moves each hash from foundation/expectations/<name> into the rendered file (0600), by path
 # @example elebake stage earlboot mk daily-v1
 # @see     stage earlboot test
 # @see     stage earlboot install
@@ -54,6 +55,7 @@ ___stage_earlboot_mk1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container prepare '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header earlboot '$1' > '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant word secret '$1' '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render state >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render tools '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render functions earlboot '$1' >> '$f.new'"
@@ -62,6 +64,7 @@ ___stage_earlboot_mk1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' MOUNTED >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render epilogue >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage secrets fill '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook install '$1' '$f'"
 }
 
@@ -69,6 +72,7 @@ ___stage_earlboot_mk1() {
 # @command stage earlboot test <stage> <dump>
 # @summary Replay a captured boot through the CURRENT earlboot of the stage, without root and without side effects: the same rendering as 'stage earlboot mk' but with mocks for state and tools -- kenv/sysctl/kldstat answer from <dump>, shutdown and logger become notes on stderr, the state lives under hooks/ and is removed after -- then the run: exit code, every file the run left (appraisal, book, spool, marks). Never run the INSTALLED earlboot by hand: book_act appends to the book. Capture a dump after a boot with: { kenv; sysctl -e kern.osrelease kern.ident kern.securelevel security.mac.veriexec.state vfs.root.mountfrom | sed 's/^\([^=]*\)=\(.*\)$/sysctl.\1="\2"/'; kldstat -q -m mac_bootlock && echo 'kldstat.mac_bootlock=1'; } > /tmp/ram/boot.kenv (the mocks answer only the name="value" form)
 # @group   foundation
+# @secret  the hashes of the sentinel answers: not in this batch's output -- the render prints a mark, 'stage secrets fill' moves each hash from foundation/expectations/<name> into the rendered file (0600), by path
 # @example elebake stage earlboot test daily-v1 /tmp/ram/boot.kenv
 # @see     stage earlboot mk
 # @see     stage container render mocks
@@ -82,6 +86,7 @@ ___stage_earlboot_test2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container prepare '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header earlboot '$1' > '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant word secret '$1' '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render mocks '$1' earlboot '$2' >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render functions earlboot '$1' >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render prologue >> '$f'"
@@ -89,6 +94,7 @@ ___stage_earlboot_test2() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' MOUNTED >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render epilogue >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage secrets fill '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook test run '$1' earlboot '$f'"
 }
 
@@ -199,8 +205,9 @@ __stage_elvbootd_hook_mk2() {
 
 #@help ___stage_elvbootd_hook_render2
 # @command stage elvbootd hook render <stage> <phase>
-# @summary The parts of one elvbootd hook, hooks/hook.<phase>.sh (lower case): header, constants, state, tools, the catalog functions with earlboot's inherited, the prologue, the one phase, the footer, then the install
+# @summary The parts of one elvbootd hook, hooks/hook.<phase>.sh (lower case): header, constants, state, tools, the catalog functions with earlboot's inherited, the prologue, the one phase, the footer, the secrets filled in by path ('stage secrets fill'), then the install
 # @group   foundation
+# @secret  the hashes of the sentinel answers: not in this batch's output -- the render prints a mark, 'stage secrets fill' moves each hash from foundation/expectations/<name> into the rendered file (0600), by path
 # @internal
 # @see     stage elvbootd mk
 #@end
@@ -208,12 +215,14 @@ ___stage_elvbootd_hook_render2() {
         local f="$ELEBAKE_BASE/stage/$1/hooks/hook.$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]').sh"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header elvbootd '$1' > '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant word secret '$1' '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render state >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render tools '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render functions elvbootd '$1' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render prologue >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' '$2' >> '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage secrets fill '$f.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook install '$1' '$f'"
 }
 
@@ -221,6 +230,7 @@ ___stage_elvbootd_hook_render2() {
 # @command stage elvbootd test <stage> <phase> <dump>
 # @summary Replay one runtime phase (STARTUP, PERIODIC, RESUME, MEDIA, SHUTDOWN) through the CURRENT elvbootd catalog of the stage, without root and without side effects: the same rendering as 'stage elvbootd mk' but with mocks for state and tools -- kenv/sysctl/kldstat answer from <dump>, shutdown, logger and the TPM writers become notes on stderr, the state lives under hooks/ and is removed after -- then the run: exit code, every file the run left (appraisals, spool, marks, the boots/ snapshot of kenv_act). Capture a dump after a boot as for 'stage earlboot test'
 # @group   foundation
+# @secret  the hashes of the sentinel answers: not in this batch's output -- the render prints a mark, 'stage secrets fill' moves each hash from foundation/expectations/<name> into the rendered file (0600), by path
 # @example elebake stage elvbootd test daily-v1 STARTUP /tmp/ram/boot.kenv
 # @see     stage elvbootd mk
 # @see     stage earlboot test
@@ -235,11 +245,13 @@ ___stage_elvbootd_test3() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container prepare '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render header elvbootd '$1' > '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render constants '$1' >> '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant word secret '$1' '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render mocks '$1' elvbootd '$3' >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render functions elvbootd '$1' >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render prologue >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render phase '$1' '$2' >> '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage container render footer >> '$f'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage secrets fill '$f'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage hook test run '$1' elvbootd '$f'"
 }
 
@@ -452,7 +464,7 @@ _stage_container_render_header_earlboot1() {
         head=$(git -C "$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local" rev-parse --short HEAD 2>/dev/null)
         printf '#!/bin/sh\n'
         printf '#\n# PROVIDE: earlboot\n# REQUIRE: mountcritlocal kld\n# BEFORE: NETWORKING netif\n# KEYWORD: nojail\n'
-        printf '#\n# generated by elebake stage earlboot mk -- do not edit\n# stage: %s  checkout: %s (%s)\n#\n' "$1" "${ref:--}" "${head:-unknown}"
+        printf '#\n# generated by elebake stage earlboot mk -- do not edit\n# stage: %s  checkout: %s (%s)\n#\n' "$1" "$(optional_get_or_else ref '-')" "$(optional_get_or_else head 'unknown')"
         printf 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin; readonly PATH; export PATH\n'
         printf "IFS=' \t\n'; umask 077; set -f\n"
 }
@@ -469,7 +481,7 @@ _stage_container_render_header_elvbootd1() {
         ref=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/checkout" 2>/dev/null)
         head=$(git -C "$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local" rev-parse --short HEAD 2>/dev/null)
         printf '#!/bin/sh\n'
-        printf '#\n# generated by elebake stage elvbootd mk -- do not edit\n# stage: %s  checkout: %s (%s)\n#\n' "$1" "${ref:--}" "${head:-unknown}"
+        printf '#\n# generated by elebake stage elvbootd mk -- do not edit\n# stage: %s  checkout: %s (%s)\n#\n' "$1" "$(optional_get_or_else ref '-')" "$(optional_get_or_else head 'unknown')"
         printf 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin; readonly PATH; export PATH\n'
         printf "IFS=' \t\n'; umask 077; set -f\n"
 }
@@ -487,13 +499,12 @@ __stage_container_render_header2() {
 
 #@help ___stage_container_render_constants1
 # @command stage container render constants <stage>
-# @summary The readonly constants of a generated container script from the stage records, one terminal each: the word secret, the loader gate publishing the word, the deployed loader digest, the ESP of the first medium, the arm directory, the beacon, the marker, the images digest, the mail address of mail_act, the verdict variables
+# @summary The readonly constants of a generated container script from the stage records, one terminal each (the word secret is not among them: 'stage constant word secret' appends it by path): the loader gate publishing the word, the deployed loader digest, the ESP of the first medium, the arm directory, the beacon, the marker, the images digest, the mail address of mail_act, the verdict variables
 # @group   foundation
 # @internal
 # @see     stage earlboot mk
 #@end
 ___stage_container_render_constants1() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant word secret '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant loader gate '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant loader digest '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage constant esp '$1'"
@@ -515,7 +526,7 @@ ___stage_container_render_constants1() {
 # @env     ELEBAKE_MAIL_TO  the address the boot's snapshot is mailed to; empty sends nothing
 #@end
 _stage_constant_mail_to0() {
-        printf 'readonly ELV_MAIL_TO=%s\n' "$(sq "${ELEBAKE_MAIL_TO:-}")"
+        printf 'readonly ELV_MAIL_TO=%s\n' "$(sq "$ELEBAKE_MAIL_TO")"
 }
 
 #@help _stage_constant_kenv_mask0
@@ -531,17 +542,21 @@ _stage_constant_kenv_mask0() {
         printf 'readonly ELV_KENV_MASK=%s\n' "$(sq "${ELEBAKE_KENV_MASK#-}")"
 }
 
-#@help _stage_constant_word_secret1
-# @command stage constant word secret <stage>
-# @summary Print readonly ELV_WORD_SECRET from the stage's baseline LOADER_TRUST_WORD_SECRET (its value field; empty without the record)
+#@help _stage_constant_word_secret2
+# @command stage constant word secret <stage> <file>
+# @summary Act terminal: the script that appends readonly ELV_WORD_SECRET to the hook being rendered, <file>, from the stage's baseline LOADER_TRUST_WORD_SECRET (its value field; empty without the record). The one constant that is a secret: it does not pass through the output of the render batch like the others -- the running script moves it from the record to the file (shell builtins, no argument, nothing printed); the file is made readable by its owner only
 # @group   foundation
 # @internal
+# @secret  the word: stage/<stage>/baselines/LOADER_TRUST_WORD_SECRET -> <file> (0600), by the running script; the installed hook holds it in clear text
 # @see     stage container render constants
 #@end
-_stage_constant_word_secret1() {
-        local type="" value=""
-        read -r type value 2>/dev/null < "$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_WORD_SECRET"
-        printf 'readonly ELV_WORD_SECRET=%s\n' "$(sq "$value")"
+_stage_constant_word_secret2() {
+        cat <<EOF
+t=""; v=""; if [ -f '$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_WORD_SECRET' ]; then read -r t v < '$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_WORD_SECRET' || :; fi
+case "\$v" in *[\"\'\\\\\ ]*) unset t v; printf '# Error: %s\\n' 'stage constant word secret: the record of $1 carries a quote, a space or a backslash' >&2; exit 1 ;; esac
+chmod 0600 '$2' && printf "readonly ELV_WORD_SECRET='%s'\\n" "\$v" >> '$2' || { unset t v; printf '# Error: %s\\n' 'stage constant word secret: cannot append to $2' >&2; exit 1; }
+unset t v
+EOF
 }
 
 #@help _stage_constant_arm_dir1
@@ -582,8 +597,8 @@ _stage_constant_loader_gate1() {
         local bound="" firing="" t="" p="" gate="" when="" action=""
         bound=$(cat "$ELEBAKE_BASE/stage/$1"/phases/* 2>/dev/null)
         firing=$(for t in "$ELEBAKE_BASE"/foundation/triggers/*; do [ -f "$t" ] || continue; read -r when action 2>/dev/null < "$t"; awk -v e="$action" -v kind=action -v mode=leaves -f "$ELEBAKE_TEMPLATE_DIR/awk/when-expr.awk" 2>/dev/null | grep -qx handover_act && printf '%s\n' "${t##*/}"; done)
-        p=$(for t in $firing; do grep -lx "trigger $t" "$ELEBAKE_BASE"/foundation/policies/* 2>/dev/null; done | sed "s|.*/||" | grep -Fx "${bound:-/}" | head -1)
-        gate=$(sed -n "s/^gate //p" "$ELEBAKE_BASE/foundation/policies/${p:-/}" 2>/dev/null)
+        p=$(for t in $firing; do grep -lx "trigger $t" "$ELEBAKE_BASE"/foundation/policies/* 2>/dev/null; done | sed "s|.*/||" | grep -Fx "$(optional_get_or_else bound '/')" | head -1)
+        gate=$(sed -n "s/^gate //p" "$ELEBAKE_BASE/foundation/policies/$(optional_get_or_else p '/')" 2>/dev/null)
         printf 'readonly ELV_GATE_LOADER=%s\n' "$(sq "$gate")"
 }
 
@@ -912,17 +927,46 @@ ___stage_claim_render1() {
 
 #@help _stage_claim_render_measure1
 # @command stage claim render measure <claim>
-# @summary Print the two lines that measure a claim: _m from its measurement with the expectation's label, _want from the expectation's value, then the PASSED/FAILED bookkeeping
+# @summary Print the two lines that measure a claim: _m from its measurement with the expectation's label, _want from the expectation's value, then the PASSED/FAILED bookkeeping. The value of a secret expectation (the hash of a sentinel answer) is not printed: its place takes the mark @elebake-expectation:<name>@, which 'stage secrets fill' replaces in the rendered file, from the record
 # @group   foundation
 # @internal
+# @secret  the hash of a sentinel answer: not in the output (a mark); 'stage secrets fill' moves it by path
 # @see     stage claim render
+# @see     stage secrets fill
 #@end
 _stage_claim_render_measure1() {
         local measurement="" diagnose="" publish="" expectation="" type="" label="" value=""
         read -r measurement diagnose publish expectation 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$1"
         read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$expectation"
+        secret_expectation "$expectation" && type=string value=$(expectation_mark "$expectation")
         printf '_m=$(%s %s 2>/dev/null); _want=%s\n' "$measurement" "$(sq "$label")" "$(sq "$value")"
         printf 'if [ -z "$_m" ]; then FAILED="$FAILED %s"; elif [ "$_m" = "$_want" ]; then PASSED="$PASSED %s"; else FAILED="$FAILED %s"; fi\n' "$1" "$1" "$1"
+}
+
+#@help _stage_secrets_fill1
+# @command stage secrets fill <file>
+# @summary Act terminal, the last step of a render before the install: the script that replaces every mark @elebake-expectation:<name>@ in the rendered <file> by the value of the record foundation/expectations/<name> -- awk reads each record with getline and writes <file>.fill (0600, umask 077), which then replaces <file>; a record that is missing or not a hash of 64 lower-case hex digits is an error and exit 1, the file left unfilled. A file without a mark is left as it is. The hashes are in no argument and in no output: this is the one way a secret expectation reaches a hook or foundation.c
+# @group   foundation
+# @internal
+# @secret  the hashes of the sentinel answers: foundation/expectations/<name> -> <file> (0600), by the running script (awk getline: file to file); the installed hook holds them in clear
+# @see     stage earlboot mk
+# @see     stage elvbootd mk
+# @see     stage claim render measure
+#@end
+_stage_secrets_fill1() {
+        cat <<EOF
+if grep -q '@elebake-expectation:' '$1'; then
+umask 077
+awk -v dir='$ELEBAKE_BASE/foundation/expectations' '
+{ while (match(\$0, /@elebake-expectation:[A-Za-z0-9_.-]+@/)) {
+    f = dir "/" substr(\$0, RSTART + 21, RLENGTH - 22); l = ""; getline l < f; close(f)
+    v = l; sub(/^[^ ]* [^ ]* /, "", v)
+    if (length(v) != 64 || v !~ /^[0-9a-f]+\$/) { bad = 1; v = "" }
+    \$0 = substr(\$0, 1, RSTART - 1) v substr(\$0, RSTART + RLENGTH) }
+  print }
+END { exit bad }' '$1' > '$1.fill' && mv -f '$1.fill' '$1' || { rm -f '$1.fill'; printf '# Error: %s\\n' 'stage secrets fill: a secret expectation named in $1 has no record with a hash of 64 hex digits -- nothing filled' >&2; exit 1; }
+fi
+EOF
 }
 
 #@help __stage_claim_render_diagnose1
@@ -1260,8 +1304,9 @@ __stage_boot_tree_demand5() {
 
 #@help ___stage_foundation_make1
 # @command stage foundation make <stage>
-# @summary Generate foundation.c from the bound policies into the worktree: the stage and its checkout exist, the foundation/ directory is there, then the sections rendered in file order into foundation.c.new (header, macros, secrets, prerequisites, gates, phases, dispatch) and installed as one complete file
+# @summary Generate foundation.c from the bound policies into the worktree: the stage and its checkout exist, the foundation/ directory is there, then the sections rendered in file order into foundation.c.new (header, macros, secrets, prerequisites, gates, phases, dispatch) the marks of secret expectations filled in by path ('stage secrets fill'), and installed as one complete file
 # @group   foundation
+# @secret  the hashes of the sentinel answers: not in this batch's output -- the render prints a mark, 'stage secrets fill' moves each hash from foundation/expectations/<name> into the rendered file (0600), by path
 # @example elebake stage foundation make daily-v1
 # @see     stage foundation check
 # @see     stage foundation
@@ -1278,6 +1323,7 @@ ___stage_foundation_make1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage foundation render gates '$1' >> '$target.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage foundation render phases '$1' >> '$target.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage foundation render dispatch '$1' >> '$target.new'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage secrets fill '$target.new'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage foundation install '$1'"
 }
 
@@ -1351,7 +1397,7 @@ _stage_foundation_place1() {
 # @see     stage foundation make
 #@end
 _stage_foundation_render_header1() {
-        local ref="" head="" spdx="${ELEBAKE_SPDX:-}" copyright="${ELEBAKE_COPYRIGHT:-}"
+        local ref="" head="" spdx="$ELEBAKE_SPDX" copyright="$ELEBAKE_COPYRIGHT"
         ref=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/checkout" 2>/dev/null)
         head=$(git -C "$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local" rev-parse --short HEAD 2>/dev/null)
         test -z "$spdx$copyright" || printf '/*-\n'
@@ -1360,7 +1406,7 @@ _stage_foundation_render_header1() {
         test -z "$copyright" || printf ' * Copyright (c) %s\n' "$copyright"
         test -z "$spdx$copyright" || printf ' */\n\n'
         printf '/* generated by elebake stage foundation make -- do not edit\n'
-        printf ' * stage: %s  checkout: %s (%s) */\n\n' "$1" "${ref:--}" "${head:-unknown}"
+        printf ' * stage: %s  checkout: %s (%s) */\n\n' "$1" "$(optional_get_or_else ref '-')" "$(optional_get_or_else head 'unknown')"
         printf '#include "measurement.h"\n#include "claim.h"\n#include "policy.h"\n'
 }
 
@@ -1392,11 +1438,11 @@ ___stage_foundation_render_macros1() {
 # @see     macro show
 #@end
 _macro_render_c1() {
-        local type label defined elsev TYPE
+        local type label defined="" elsev="" TYPE
         read -r type label defined elsev 2>/dev/null < "$ELEBAKE_BASE/foundation/macros/$1"
         TYPE=$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')
-        test "${defined:--}" != - || defined="${1%_DIGEST}_EXPECTED"
-        test "${elsev:--}" != - || elsev="MEASUREMENT_NONE(\"$label\", MEAS_$TYPE)"
+        test "$(optional_get_or_else defined '-')" != - || defined="${1%_DIGEST}_EXPECTED"
+        test "$(optional_get_or_else elsev '-')" != - || elsev="MEASUREMENT_NONE(\"$label\", MEAS_$TYPE)"
         printf '\n#ifdef LOADER_TRUST_%s\n' "$1"
         printf '#define\t%s\tMEASUREMENT_%s("%s", LOADER_TRUST_%s)\n' "$defined" "$TYPE" "$label" "$1"
         printf '#else\n#define\t%s\t%s\n#endif\n' "$defined" "$elsev"
@@ -1440,7 +1486,7 @@ _stage_prerequisites_render_c_kind2() {
         local upper="" n="" entry=""
         upper=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')
         n=$(grep -c . "$ELEBAKE_BASE/stage/$1/prereqs/$2" 2>/dev/null)
-        printf '\n#define\tLOADER_PREREQUISITES_%s_N\t%s\n' "$upper" "${n:-0}"
+        printf '\n#define\tLOADER_PREREQUISITES_%s_N\t%s\n' "$upper" "$(optional_get_or_else n '0')"
         printf 'const char *const prerequisites_%s[] = {\n' "$2"
         grep . "$ELEBAKE_BASE/stage/$1/prereqs/$2" 2>/dev/null | while read -r entry; do
                 printf '\t"%s",\n' "$entry"
@@ -1503,16 +1549,18 @@ _gate_render_c_tail0() {
 
 #@help _claim_render_c1
 # @command claim render c <claim>
-# @summary Print one CLAIM(measurement, diagnose|NULL, "publish"|NULL, expectation) continuation line of a GATE_DEFINE; the expectation in C: a macro expectation is its macro, the others MEASUREMENT_<TYPE>("label", value)
+# @summary Print one CLAIM(measurement, diagnose|NULL, "publish"|NULL, expectation) continuation line of a GATE_DEFINE; the expectation in C: a macro expectation is its macro, the others MEASUREMENT_<TYPE>("label", value); the value of a secret expectation (the hash of a sentinel answer) is not printed: its place takes the mark @elebake-expectation:<name>@, which 'stage secrets fill' replaces in foundation.c.new
 # @group   foundation
 # @internal
+# @secret  the hash of a sentinel answer: not in the output (a mark); 'stage secrets fill' moves it by path
 # @see     gate render c
 # @see     claim show
 #@end
 _claim_render_c1() {
-        local measurement diagnose publish expectation type label value TYPE exp
+        local measurement="" diagnose="" publish="" expectation="" type="" label="" value="" TYPE="" exp=""
         read -r measurement diagnose publish expectation 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$1"
         read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$expectation"
+        secret_expectation "$expectation" && type=string value=$(expectation_mark "$expectation")
         TYPE=$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')
         test "$diagnose" != - || diagnose=NULL
         test "$publish" = - && publish=NULL || publish="\"$publish\""
@@ -1643,11 +1691,11 @@ ___stage_foundation_report1() {
         gates=$(for ph in $(sed -n '/enum phase {/,/};/p' "$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local/policy.h" 2>/dev/null | grep -o 'PHASE_[A-Z_]*'); do cat "$ELEBAKE_BASE/stage/$1/phases/$ph" 2>/dev/null; done | sort -u | while read -r p; do sed -n "s/^gate //p" "$ELEBAKE_BASE/foundation/policies/$p"; done | sort -u | tr "\n" " ")
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'foundation report of stage $1 (checkout: ${ref:--})'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'foundation report of stage $1 (checkout: $(optional_get_or_else ref '-'))'"
         for ph in $(sed -n '/enum phase {/,/};/p' "$ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local/policy.h" 2>/dev/null | grep -o 'PHASE_[A-Z_]*'); do
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase report '$1' '$ph'"
         done
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  gates: ${gates:-(none)}'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  gates: $(optional_get_or_else gates '(none)')'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log '  target: $ELEBAKE_BASE/stage/$1/work/stand/efi/loader/local/foundation/foundation.c'"
 }
 

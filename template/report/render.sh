@@ -39,10 +39,11 @@ printf '\n## Chain\n\n'
 p=""; breaks=0
 for f in $files; do
 	h=$(head -n 1 "$f" | sed -n 's/^# counter=.* prev=//p')
+	hs=$h; [ -n "$hs" ] || hs=none
 	if ! head -n 1 "$f" | grep -q '^# counter='; then printf -- '- `%s`: before the chain (counter-only naming, no header)\n' "${f##*/}"; continue
-	elif [ -z "$p" ]; then printf -- '- `%s`: first of the selection (header prev=`%s`)\n' "${f##*/}" "${h:-none}"
+	elif [ -z "$p" ]; then printf -- '- `%s`: first of the selection (header prev=`%s`)\n' "${f##*/}" "$hs"
 	elif [ "$h" = "$(sha256 -q "$p")" ]; then printf -- '- `%s`: [chained]{.pass} to `%s`\n' "${f##*/}" "${p##*/}"
-	else printf -- '- `%s`: [NOT chained]{.fail} to `%s` (header prev=`%s`)\n' "${f##*/}" "${p##*/}" "${h:-none}"; breaks=$((breaks + 1)); fi
+	else printf -- '- `%s`: [NOT chained]{.fail} to `%s` (header prev=`%s`)\n' "${f##*/}" "${p##*/}" "$hs"; breaks=$((breaks + 1)); fi
 	p=$f
 done
 printf -- '- breaks: **%s**\n' "$breaks"

@@ -73,7 +73,7 @@ ___pem_dump0() {
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" pem add '$(basename "$rec")' $(rebase_db_path "$(head -n1 "$rec/key" 2>/dev/null)") $(rebase_db_path "$(head -n1 "$rec/cert" 2>/dev/null)")"
                 backend_dump_extra_lines pem "$(basename "$rec")" key cert
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pem keys to dump'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pem keys to dump'"
 }
 
 #@help __pem_import2
@@ -100,7 +100,7 @@ ___pem_collect0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" pem collect '$(basename "$r")'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pem keys to collect'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pem keys to collect'"
 }
 
 #@help __pem_collect1

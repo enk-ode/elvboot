@@ -98,8 +98,8 @@ elebake freebsd prerequisites
   <dt id="help~2"><a class="permalink" href="#help~2"><b>help
     environment</b></a></dt>
   <dd>The concept topic: the environment system and the safety-first design
-      (interpreters, pins, the three-layer cascade, profiles, logs) &#x2013;
-      template/manual/topic-environment.md</dd>
+      (interpreters, pins, unset and empty variables, where a variable lives,
+      profiles, logs) &#x2013; template/manual/topic-environment.md</dd>
   <dt id="help~3"><a class="permalink" href="#help~3"><b>help
     manual</b></a></dt>
   <dd>Emit the complete manual as Pandoc Markdown, part by part: the title
@@ -127,12 +127,13 @@ elebake freebsd prerequisites
       (bash-completion back-end): the words typed so far, the last one being the
       word under the cursor</dd>
   <dt id="Inspect-by-default"><a class="permalink" href="#Inspect-by-default"><b>Inspect-by-default</b></a></dt>
-  <dd>Pipeline commands PRINT their shell: review, then append `| sh' to run (`|
-      sudo sh' where the ESP or root-only keys are involved). Bookkeeping
-      (add/bind/setenv/filter) is pinned to sh and acts directly. Experienced
-      users may flip the safety default so EVERY terminal acts: elebake setenv
-      ELEBAKE_TERMINAL_INTERPRETER sh (inspect any single command via setintp
-      &lt;family&gt; cat, or per run under an explicit interpreter).</dd>
+  <dd>Every anchor runs under a pin. The profile pins what acts to sh (sudo sh
+      where the ESP, root-only keys or the kernel are involved) and what reports
+      to cat; the class default ELEBAKE_TERMINAL_INTERPRETER=cat catches a
+      terminal without a pin, so it prints instead of acting. A command
+      therefore acts when typed; to see first what it would do, pin it to cat
+      for the moment: elebake setintp stage_sign_key_bind cat elebake unsetintp
+      stage_sign_key_bind (the profile&#x2019;s pin again)</dd>
 </dl>
 </section>
 <section class="Ss">
@@ -165,7 +166,7 @@ elebake freebsd prerequisites
   <dt id="environment~4"><a class="permalink" href="#environment~4"><b>environment
     refresh</b></a></dt>
   <dd>The environment as a new call finds it: at generation time
-      ELEBAKE_CACHE_ENV_ARGS and ELEBAKE_CONTEXT_BOOTSTRAPPED are unset; the
+      ELEBAKE_CACHE_ENV_ARGS and ELEBAKE_CONTEXT_BOOTSTRAPPED are emptied; the
       lines are `environment cache off' and `environment cache on' &#x2013; the
       cache rebuilt from .env/ when they run, the calls after them look their
       pins up afresh. A dump places it after the setenv lines of its prologue
@@ -216,9 +217,9 @@ elebake freebsd prerequisites
   <dd>Remove the machine override .env/local/&lt;VAR&gt; when there is one (else
       say so) &#x2013; a frozen database allows it first (environment frozen
       allows) &#x2013; and refresh the environment cache when one is on</dd>
-  <dt id="printenv"><a class="permalink" href="#printenv"><b>printenv
-    [&lt;VAR&gt;]</b></a></dt>
-  <dd>Show all effective environment variables, or just one</dd>
+  <dt id="printenv"><a class="permalink" href="#printenv"><b>printenv</b></a></dt>
+  <dd>Show all effective environment variables, sorted; one variable with its
+      source is `getenv &lt;VAR&gt;'</dd>
   <dt id="help~7"><a class="permalink" href="#help~7"><b>help env [&lt;name&gt;
     [&lt;location&gt;]]</b></a></dt>
   <dd>Text terminal: the documented variables (templates, and the copies under
@@ -358,7 +359,10 @@ elebake freebsd prerequisites
   <dt id="filter~2"><a class="permalink" href="#filter~2"><b>filter redacted
     &lt;collection&gt; &lt;filtered&gt;</b></a></dt>
   <dd>Drop what is a machine secret in spirit: marker values, site.mk baselines,
-      backups &#x2013; and always the operational directories. What a bug report
+      backups, the records of secret baselines (*_SECRET, *_DURESS, *_SALT) and
+      kenv leaves (answer, answer.first, salt) and the expectation records (the
+      hashes of the sentinel answers are among them; the dump replays the public
+      ones) &#x2013; and always the operational directories. What a bug report
       needs, without the reporter&#x2019;s fingerprints. The collection is
       readable: rewrite to `filter write redacted ...', else an error line</dd>
   <dt id="filter~3"><a class="permalink" href="#filter~3"><b>filter full
@@ -593,11 +597,22 @@ elebake freebsd prerequisites
       populated, signed (STALE = loader changed after signing),
       sign-key/attest-key</dd>
   <dt id="stage~2"><a class="permalink" href="#stage~2"><b>stage add
-    &lt;stage&gt;</b></a></dt>
+    &lt;stage&gt; [&lt;parent&gt;]</b></a></dt>
   <dd>Create a named stage (workspace for one boot tree): the name is a record
-      name; then `stage add new' &#x2013; IDEMPOTENT, an existing stage is left
+      name; then `stage mint new' &#x2013; IDEMPOTENT, an existing stage is left
       untouched (a replayed dump must never mint a fresh id and bend the name
-      symlink)</dd>
+      symlink). With &lt;parent&gt;: a ONE-TIME copy of another stage &#x2013;
+      the parent exists; then `stage fork': the parent&#x2019;s elements are
+      dumped as their own replay commands, written for the new name, and
+      replayed (stage dump records: filter, key bindings, media, checkout,
+      phases, prerequisites, baselines, disks, witnesses, leaves, inventory,
+      marker, rescue, quarantine, the boot tree). No inheritance: after the copy
+      the two stages share nothing but the database&#x2019;s foundation
+      (policies, gates, claims), and the parent stays what it was &#x2013; the
+      way back. Not copied: the metadata (the fork&#x2019;s own), the worktree
+      (stage checkout), obj and destdir (the first build), backups, hooks (stage
+      earlboot mk, stage elvbootd mk). IDEMPOTENT: an existing stage is left
+      untouched, nothing is copied over it</dd>
   <dt id="stage~3"><a class="permalink" href="#stage~3"><b>stage edit
     &lt;stage&gt; &lt;relpath&gt;</b></a></dt>
   <dd>Edit a file of the stage&#x2019;s boot tree (the single source of truth;
@@ -925,17 +940,55 @@ elebake freebsd prerequisites
       64 hex -&gt; byte list; string: C string; int: bare). Immutable: an
       identical re-add is a no-op, a differing one is refused (drop first). This
       is where gate slots (gate add) and provider windows get their values; the
-      dump replays every record</dd>
-  <dt id="stage~55"><a class="permalink" href="#stage~55"><b>stage baseline drop
+      dump replays every record. A secret (*_SECRET, *_DURESS, *_SALT) is named,
+      not given: the last argument is then the &lt;basename&gt; under which
+      `secret add' kept it</dd>
+  <dt id="secret"><a class="permalink" href="#secret"><b>secret add
+    &lt;basename&gt;</b></a></dt>
+  <dd>The one way a secret enters by hand: ONE line read from stdin &#x2013;
+      typed on the terminal with echo off, or redirected from a file of yours
+      (`&lt; file') &#x2013; is kept as .tmp/secret/&lt;basename&gt; of the
+      database (directory 0700, file 0600). The commands that store a secret
+      take this &lt;basename&gt; in the place of the value (stage baseline add,
+      stage kenv add, answer hash add, expectation secret add): a running script
+      moves the line into the record and the kept file goes; one that no command
+      takes is removed after ELEBAKE_SECRET_LIFETIME minutes (secret prune, the
+      first step here). The value is in no argument, no trace and no output. Do
+      not write the value into the command line that feeds stdin (printf `...' |
+      elebake secret add: the history of your shell keeps it)</dd>
+  <dt id="secret~2"><a class="permalink" href="#secret~2"><b>secret
+    list</b></a></dt>
+  <dd>The kept secrets that wait for a command: first `secret prune', then one
+      line per secret, its name and its age in minutes &#x2013; never the
+    value</dd>
+  <dt id="secret~3"><a class="permalink" href="#secret~3"><b>secret
+    prune</b></a></dt>
+  <dd>Remove every kept secret older than ELEBAKE_SECRET_LIFETIME minutes: a
+      secret that no command took does not lie in the database for good. `secret
+      add' and `secret list' begin with it</dd>
+  <dt id="secret~4"><a class="permalink" href="#secret~4"><b>secret drop
+    &lt;basename&gt;</b></a></dt>
+  <dd>Remove a kept secret that no command took (and what an interrupted `secret
+      add' left): the name is valid, then the file goes</dd>
+  <dt id="stage~55"><a class="permalink" href="#stage~55"><b>stage baseline
+    random &lt;stage&gt; &lt;MACRO&gt; &lt;bytes&gt;</b></a></dt>
+  <dd>Make a secret where it is stored: &lt;bytes&gt; random bytes (8..64) from
+      openssl rand, as hex, become the string baseline &lt;MACRO&gt; of the
+      stage &#x2013; written by the running script straight into the record.
+      Nobody types the value and no command line, trace or history carries it.
+      For the secrets that are random by nature: LOADER_TRUST_RECORD_SALT (16
+      bytes), LOADER_TRUST_WORD_SECRET (32 bytes). Immutable: an existing record
+      is refused (drop first)</dd>
+  <dt id="stage~56"><a class="permalink" href="#stage~56"><b>stage baseline drop
     &lt;stage&gt; &lt;MACRO&gt;</b></a></dt>
   <dd>Remove one build-provided value of the stage: the stage and the record
       exist, then it is erased</dd>
-  <dt id="stage~56"><a class="permalink" href="#stage~56"><b>stage baseline show
+  <dt id="stage~57"><a class="permalink" href="#stage~57"><b>stage baseline show
     &lt;stage&gt; [&lt;MACRO&gt;]</b></a></dt>
   <dd>Show the stage&#x2019;s build-provided values (or one) as the -D lines
       site mk would render: one `stage baseline show &lt;stage&gt;
       &lt;MACRO&gt;' per record; none is a note</dd>
-  <dt id="stage~57"><a class="permalink" href="#stage~57"><b>stage baseline
+  <dt id="stage~58"><a class="permalink" href="#stage~58"><b>stage baseline
     learn &lt;stage&gt; &lt;MACRO&gt; &lt;kenv-variable&gt;</b></a></dt>
   <dd>Take a digest baseline from THIS machine&#x2019;s kenv when the batch runs
       &#x2013; the value a trusted boot&#x2019;s loader published
@@ -946,7 +999,7 @@ elebake freebsd prerequisites
       boot that published the value was the owner&#x2019;s own, on the intended
       firmware &#x2013; learning on a tampered platform bakes the tampering
     in</dd>
-  <dt id="stage~58"><a class="permalink" href="#stage~58"><b>stage disks add
+  <dt id="stage~59"><a class="permalink" href="#stage~59"><b>stage disks add
     &lt;stage&gt; &lt;partition&gt;</b></a></dt>
   <dd>Record one internal GPT partition (nda0p1) whose GELI metadata sector and
       whose disk&#x2019;s partition table the loader measures (measure_geli,
@@ -954,14 +1007,14 @@ elebake freebsd prerequisites
       records = order of hashing. Assumes: the partitions are GELI providers on
       GPT disks the firmware exposes via Block I/O; a legitimate setkey/delkey
       or repartitioning moves the digest &#x2013; re-run site mk afterwards</dd>
-  <dt id="stage~59"><a class="permalink" href="#stage~59"><b>stage disks drop
+  <dt id="stage~60"><a class="permalink" href="#stage~60"><b>stage disks drop
     &lt;stage&gt; &lt;partition&gt;</b></a></dt>
   <dd>Remove one partition from the stage&#x2019;s disks record: the stage
       exists and lists it, then the line is removed</dd>
-  <dt id="stage~60"><a class="permalink" href="#stage~60"><b>stage disks show
+  <dt id="stage~61"><a class="permalink" href="#stage~61"><b>stage disks show
     &lt;stage&gt;</b></a></dt>
   <dd>List the stage&#x2019;s recorded partitions as notes; none says so</dd>
-  <dt id="stage~61"><a class="permalink" href="#stage~61"><b>stage witness add
+  <dt id="stage~62"><a class="permalink" href="#stage~62"><b>stage witness add
     &lt;stage&gt; &lt;name&gt; &lt;partition&gt;</b></a></dt>
   <dd>Record one integrity witness of the stage: a GELI container the loader
       reads but never opens &#x2013; the rescue card (da1p3 as zcard-b; a second
@@ -978,18 +1031,18 @@ elebake freebsd prerequisites
       `stage witness measure' takes the hash when it runs (root) and leaves the
       receipt `stage witness conf' puts into loader.trust.conf; `stage witness
       check' compares a container with its last receipt</dd>
-  <dt id="stage~62"><a class="permalink" href="#stage~62"><b>stage witness drop
+  <dt id="stage~63"><a class="permalink" href="#stage~63"><b>stage witness drop
     &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Remove one witness of the stage and its receipts: the stage exists and
       records the witness; then `stage witness unlink'</dd>
-  <dt id="stage~63"><a class="permalink" href="#stage~63"><b>stage witness show
+  <dt id="stage~64"><a class="permalink" href="#stage~64"><b>stage witness show
     &lt;stage&gt;</b></a></dt>
   <dd>The witnesses of the stage as notes &#x2013; name, partition, the last
       receipt (when, GPT uuid, medium, digest) and the last whole-card receipt
       when there is one: the stage exists; none says so. The digest line is what
       goes on paper and into the public commit at a rollout: the one witness
       outside the machine</dd>
-  <dt id="stage~64"><a class="permalink" href="#stage~64"><b>stage witness
+  <dt id="stage~65"><a class="permalink" href="#stage~65"><b>stage witness
     anchor &lt;stage&gt;</b></a></dt>
   <dd>The anchor of the witness table in the TPM (the third witness): the stage
       exists and names the index (kenv loader.trust.tpm.witness.nv) and the PCR
@@ -1003,7 +1056,7 @@ elebake freebsd prerequisites
       and elvbootd&#x2019;s witness_anchor_act compare against this index; a
       conf rewritten on a medium by whoever holds the signing key carries a
       table the index does not</dd>
-  <dt id="stage~65"><a class="permalink" href="#stage~65"><b>stage witness
+  <dt id="stage~66"><a class="permalink" href="#stage~66"><b>stage witness
     measure &lt;stage&gt;</b></a></dt>
   <dd>Measure every witness of the stage when the batch runs (raw device reads:
       the act is root) &#x2013; the four vdev labels and the GELI metadata
@@ -1014,25 +1067,28 @@ elebake freebsd prerequisites
       rollout, with the container closed; `stage witness conf' puts the last
       receipts into the kenv records the loader reads, `stage witness show'
       prints them for paper and commit</dd>
-  <dt id="stage~66"><a class="permalink" href="#stage~66"><b>stage witness
+  <dt id="stage~67"><a class="permalink" href="#stage~67"><b>stage witness
     measure full &lt;stage&gt;</b></a></dt>
   <dd>The whole-card receipt of every witness of the stage, when the batch runs
-      (root; minutes per card: the entire disk is read): sha256 over the disk
-      the witness partition lives on &#x2013; GPT, every partition, the free
-      space after the last one &#x2013; against which a later `stage witness
-      check full' tells any byte written anywhere on the card, inside or outside
-      the containers. The stage exists and records witnesses; then one `stage
-      witness whole' per witness. A witness whose medium is not in the slot is
-      skipped like `stage witness measure'. The loader never reads this receipt;
-      the report does, and so does the owner on suspicion</dd>
-  <dt id="stage~67"><a class="permalink" href="#stage~67"><b>stage witness check
+      (root; minutes per card: the witness&#x2019;s partition is read whole):
+      sha256 over the witness&#x2019;s partition and the free space after the
+      last partition of its disk &#x2013; against which a later `stage witness
+      check full' tells any byte written into the container or behind the
+      partitions. The ESP and the boot pool partition are not in this digest
+      (the loader appends to the ESP at every boot), nor is the partition table,
+      which has its own receipt (&lt;name&gt;.gpt). The stage exists and records
+      witnesses; then one `stage witness whole' per witness. A witness whose
+      medium is not in the slot is skipped like `stage witness measure'. The
+      loader never reads this receipt; the report does, and so does the owner on
+      suspicion</dd>
+  <dt id="stage~68"><a class="permalink" href="#stage~68"><b>stage witness check
     full &lt;stage&gt;</b></a></dt>
   <dd>Compare the whole card of every witness with its last whole-card receipt
       when the batch runs (root; minutes per card): the stage exists and records
       witnesses; then one `stage witness compare whole' per witness &#x2013;
       unchanged, or CHANGED with both digests (exit 1): a byte written anywhere
       on the card since the receipt, inside or outside the containers</dd>
-  <dt id="stage~68"><a class="permalink" href="#stage~68"><b>stage witness check
+  <dt id="stage~69"><a class="permalink" href="#stage~69"><b>stage witness check
     &lt;stage&gt;</b></a></dt>
   <dd>Compare every witness of the stage with its last receipt when the batch
       runs (root): the stage exists and records at least one witness; then one
@@ -1040,7 +1096,7 @@ elebake freebsd prerequisites
       both digests (exit 1). The probe after a rescue boot: a changed card means
       the boot imported the pool read-write; then the witness is worth nothing
       until the import is read-only</dd>
-  <dt id="stage~69"><a class="permalink" href="#stage~69"><b>stage witness conf
+  <dt id="stage~70"><a class="permalink" href="#stage~70"><b>stage witness conf
     &lt;stage&gt;</b></a></dt>
   <dd>The witnesses into the stage&#x2019;s kenv records, from the last
       receipts: loader.trust.inventory.witnesses (the names) and
@@ -1051,15 +1107,25 @@ elebake freebsd prerequisites
       `stage include' and `stage push': the conf travels in the signed manifest,
       no rebuild &#x2013; a rollout of a card is measure, conf, loaderconf mk,
       include, push</dd>
-  <dt id="stage~70"><a class="permalink" href="#stage~70"><b>stage kenv add
+  <dt id="stage~71"><a class="permalink" href="#stage~71"><b>stage kenv add
     &lt;stage&gt; &lt;key&gt; &lt;value&gt;</b></a></dt>
   <dd>Store one loader.trust.* kenv value of the stage (dumb store, immutable:
       identical re-add is a no-op, a differing one is refused); `stage
       loaderconf mk' writes every record into boot/loader.trust.conf, `stage
-      require' says which the bound actions demand. Values that are secrets
-      (hashes) belong here only as HASHES; the medium carries this file in
-      clear, covered by the manifest</dd>
-  <dt id="stage~71"><a class="permalink" href="#stage~71"><b>stage baseline
+      require' says which the bound actions demand. A key whose leaf is a secret
+      (ELEBAKE_KENV_MASK: salts, answers) is named, not given: the last argument
+      is then the &lt;basename&gt; under which `secret add' kept it (or `stage
+      kenv random' makes it); the medium carries the conf in clear, covered by
+      the manifest</dd>
+  <dt id="stage~72"><a class="permalink" href="#stage~72"><b>stage kenv random
+    &lt;stage&gt; &lt;key&gt; &lt;bytes&gt;</b></a></dt>
+  <dd>Make a secret where it is stored: &lt;bytes&gt; random bytes (8..64) from
+      openssl rand, as hex, become the kenv record &lt;key&gt; of the stage
+      &#x2013; written by the running script straight into the record. Nobody
+      types the value and no command line, trace or history carries it. For the
+      salt of the sentinel answers: loader.trust.&lt;loader-gate&gt;.salt.
+      Immutable: an existing record is refused (drop first)</dd>
+  <dt id="stage~73"><a class="permalink" href="#stage~73"><b>stage baseline
     prompt &lt;stage&gt; &lt;MACRO&gt;</b></a></dt>
   <dd>Set a string baseline from a HIDDEN line: the word is read twice on the
       terminal when the batch runs, both must match, and PBKDF2-HMAC-SHA512 over
@@ -1075,16 +1141,16 @@ elebake freebsd prerequisites
       stand first (stage baseline add LOADER_TRUST_RECORD_SALT). Baselines are
       immutable: stage baseline drop &lt;stage&gt; &lt;MACRO&gt; first to change
       it</dd>
-  <dt id="stage~72"><a class="permalink" href="#stage~72"><b>stage kenv drop
+  <dt id="stage~74"><a class="permalink" href="#stage~74"><b>stage kenv drop
     &lt;stage&gt; &lt;key&gt;</b></a></dt>
   <dd>Remove one loader.trust.* value of the stage: the stage and the record
       exist, then it is erased</dd>
-  <dt id="stage~73"><a class="permalink" href="#stage~73"><b>stage kenv show
+  <dt id="stage~75"><a class="permalink" href="#stage~75"><b>stage kenv show
     &lt;stage&gt; [&lt;key&gt;]</b></a></dt>
   <dd>Show the stage&#x2019;s loader.trust.* values (or one) as the lines
       loaderconf mk would write: one `stage kenv show &lt;stage&gt; &lt;key&gt;'
       per record; none is a note</dd>
-  <dt id="stage~74"><a class="permalink" href="#stage~74"><b>stage kenv learn
+  <dt id="stage~76"><a class="permalink" href="#stage~76"><b>stage kenv learn
     &lt;stage&gt; &lt;key&gt; &lt;kenv-variable&gt;</b></a></dt>
   <dd>Take a value from THIS machine&#x2019;s kenv when the batch runs &#x2013;
       what a trusted boot&#x2019;s loader published &#x2013; and record it as
@@ -1096,7 +1162,7 @@ elebake freebsd prerequisites
       include, sign, push), never the binary. Assumes: the boot that published
       the value was the owner&#x2019;s own, on the intended firmware &#x2013;
       learning on a tampered platform bakes the tampering in</dd>
-  <dt id="stage~75"><a class="permalink" href="#stage~75"><b>stage require
+  <dt id="stage~77"><a class="permalink" href="#stage~77"><b>stage require
     &lt;stage&gt;</b></a></dt>
   <dd>Report what the stage&#x2019;s BOUND loader policies demand: the
       loader.trust.&lt;gate&gt;.&lt;leaf&gt; keys the actions read at boot
@@ -1107,7 +1173,7 @@ elebake freebsd prerequisites
       and actions consume without a code default, each ok or MISSING. With a
       container argument: the demands of that container&#x2019;s bound
       measurements on the boot tree</dd>
-  <dt id="stage~76"><a class="permalink" href="#stage~76"><b>stage loaderconf mk
+  <dt id="stage~78"><a class="permalink" href="#stage~78"><b>stage loaderconf mk
     &lt;stage&gt;</b></a></dt>
   <dd>Write boot/loader.trust.conf of the stage from its kenv records: the stage
       and its checkout exist, boot/loader.conf names the file in
@@ -1115,45 +1181,47 @@ elebake freebsd prerequisites
       and every required boot leaf (boot-leafs.tbl) has its value (stage
       require), then the file is written. It rides on the medium in clear, the
       manifest covers it (stage manifest after this)</dd>
-  <dt id="stage~77"><a class="permalink" href="#stage~77"><b>stage loaderconf
+  <dt id="stage~79"><a class="permalink" href="#stage~79"><b>stage loaderconf
     check &lt;stage&gt;</b></a></dt>
   <dd>Regenerate loader.trust.conf from the kenv records and compare with the
       stage&#x2019;s boot/loader.trust.conf: drift per key is reported,
       agreement is one line &#x2013; the conf under tamper detection</dd>
-  <dt id="stage~78"><a class="permalink" href="#stage~78"><b>stage inventory
+  <dt id="stage~80"><a class="permalink" href="#stage~80"><b>stage inventory
     import &lt;stage&gt;</b></a></dt>
   <dd>Fetch the per-boot lists elvbootd filed under /var/db/elvboot/inventory
       (root&#x2019;s, written by inventory_record_act in STARTUP) into the
       stage&#x2019;s inventory/records/, owned by the database&#x2019;s owner:
       the stage exists, then the copy (pinned sudo sh). Run it after every boot
       whose lists you want to compare</dd>
-  <dt id="stage~79"><a class="permalink" href="#stage~79"><b>stage inventory
+  <dt id="stage~81"><a class="permalink" href="#stage~81"><b>stage inventory
     show &lt;stage&gt; &lt;kind&gt;</b></a></dt>
   <dd>Lay the imported records side by side for one kind (acpi | efivars |
       images): per item its identity, size, for efivars the attributes in words,
       in how many boots it appeared, whether every boot saw the same digest
-      (same) or not (MOVES), whether it is in the set (+), and the digest of
-      each boot, oldest first. What moves is what the firmware rewrites: leave
-      it out of the set</dd>
-  <dt id="stage~80"><a class="permalink" href="#stage~80"><b>stage inventory add
+      (same) or not (MOVES) or, for efivars, the same value under changed
+      attributes (ATTRS), whether it is in the set (+), and the digest of each
+      boot, oldest first. What moves is what the firmware rewrites: leave it out
+      of the set</dd>
+  <dt id="stage~82"><a class="permalink" href="#stage~82"><b>stage inventory add
     &lt;stage&gt; &lt;kind&gt; &lt;entry&gt;</b></a></dt>
   <dd>Take one item into the set of a kind: the stage exists, the kind is acpi,
       efivars or images, the entry has the identity form (&lt;a&gt;/&lt;b&gt;,
-      letters, digits, _ . -), the newest imported record lists it (the loader
-      saw it &#x2013; stage inventory import first), then it is appended to
+      letters, digits, _ . -; ~&lt;n&gt; behind it for an identity the firmware
+      shows more than once), the newest imported record lists it (the loader saw
+      it &#x2013; stage inventory import first), then it is appended to
       inventory/&lt;kind&gt; unless already there. The set is what AcpiTables /
       EfiVariables measure; after a change: stage site mk, build, boot, then
       learn the digest</dd>
-  <dt id="stage~81"><a class="permalink" href="#stage~81"><b>stage inventory
+  <dt id="stage~83"><a class="permalink" href="#stage~83"><b>stage inventory
     adopt &lt;stage&gt; &lt;kind&gt;</b></a></dt>
   <dd>Take into the set every item that every imported record lists with the
-      same digest &#x2013; what held across all boots &#x2013; one `stage
-      inventory add' per item: the stage exists, the kind is valid, at least two
-      records are imported (one boot proves nothing), then the stable entries
-      (stage inventory stable). What moved stays out; the loader itself
-      (file/BOOTX64.EFI) is stable too and is dropped by hand when the set must
-      not include it</dd>
-  <dt id="stage~82"><a class="permalink" href="#stage~82"><b>stage inventory
+      same digest and, for efivars, the same attributes &#x2013; what held
+      across all boots &#x2013; one `stage inventory add' per item: the stage
+      exists, the kind is valid, at least two records are imported (one boot
+      proves nothing), then the stable entries (stage inventory stable). What
+      moved stays out; the loader itself (file/BOOTX64.EFI) is stable too and is
+      dropped by hand when the set must not include it</dd>
+  <dt id="stage~84"><a class="permalink" href="#stage~84"><b>stage inventory
     drop &lt;stage&gt; &lt;kind&gt; &lt;entry&gt;</b></a></dt>
   <dd>Take one item out of the set of a kind: the stage exists, the kind is
       valid, the entry is in the set, then its line is removed from
@@ -1162,75 +1230,77 @@ elebake freebsd prerequisites
       LOADER_TRUST_&lt;KIND&gt;_DIGEST from
       loader.trust.inventory.&lt;kind&gt;.sha256 (stage baseline learn), or the
       kind&#x2019;s claim keeps failing against the old baseline</dd>
-  <dt id="stage~83"><a class="permalink" href="#stage~83"><b>stage inventory
+  <dt id="stage~85"><a class="permalink" href="#stage~85"><b>stage inventory
     list &lt;stage&gt; &lt;kind&gt;</b></a></dt>
   <dd>The set of a kind as the stage has it, one entry per line: the stage
       exists, the kind is valid, then the lines of inventory/&lt;kind&gt; (a
       note when empty)</dd>
-  <dt id="stage~84"><a class="permalink" href="#stage~84"><b>stage inventory
+  <dt id="stage~86"><a class="permalink" href="#stage~86"><b>stage inventory
     make &lt;stage&gt;</b></a></dt>
   <dd>Render the sets of the stage as site.mk lines, one `stage inventory make
       set &lt;stage&gt; &lt;kind&gt;' per kind: LOADER_TRUST_ACPI_SET,
       LOADER_TRUST_EFIVARS_SET and LOADER_TRUST_IMAGES_SET, the entries sorted
       and comma-joined &#x2013; the order the loader hashes the members in
-      &#x2013; and LOADER_TRUST_EFIVARS_KNOWN, every variable any record ever
-      listed (the foreign count of EfiVarsForeign skips them). A part of stage
-      site mk; an empty set renders nothing, the claim is then skipped</dd>
-  <dt id="stage~85"><a class="permalink" href="#stage~85"><b>stage quarantine
+      &#x2013; and per kind LOADER_TRUST_ACPI_KNOWN, LOADER_TRUST_EFIVARS_KNOWN
+      and LOADER_TRUST_IMAGES_KNOWN, every identity any record ever listed (the
+      foreign counts AcpiForeign, EfiVarsForeign and ImagesForeign skip them). A
+      part of stage site mk; an empty set renders nothing, the claim is then
+      skipped</dd>
+  <dt id="stage~87"><a class="permalink" href="#stage~87"><b>stage quarantine
     dataset drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the build root record of the stage (the dataset itself stays): the
       stage exists and has the record; then it is removed</dd>
-  <dt id="stage~86"><a class="permalink" href="#stage~86"><b>stage quarantine
+  <dt id="stage~88"><a class="permalink" href="#stage~88"><b>stage quarantine
     pool add &lt;stage&gt; &lt;pool&gt;</b></a></dt>
   <dd>Record the name of the container&#x2019;s pool (zempty): the stage exists,
       the name is a ZFS pool name; then written (immutable, drop first to
       change)</dd>
-  <dt id="stage~87"><a class="permalink" href="#stage~87"><b>stage quarantine
+  <dt id="stage~89"><a class="permalink" href="#stage~89"><b>stage quarantine
     pool drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the pool name record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~88"><a class="permalink" href="#stage~88"><b>stage quarantine
+  <dt id="stage~90"><a class="permalink" href="#stage~90"><b>stage quarantine
     partition add &lt;stage&gt; &lt;partition&gt;</b></a></dt>
   <dd>Record the container&#x2019;s partition (nda1p1, an internal disk of the
       machine): the stage exists, the name is a GPT partition name; then written
       (immutable, drop first to change)</dd>
-  <dt id="stage~89"><a class="permalink" href="#stage~89"><b>stage quarantine
+  <dt id="stage~91"><a class="permalink" href="#stage~91"><b>stage quarantine
     partition drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the partition record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~90"><a class="permalink" href="#stage~90"><b>stage quarantine
+  <dt id="stage~92"><a class="permalink" href="#stage~92"><b>stage quarantine
     keyfile add &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Record the name of the TPM&#x2019;s file on the RAM disk (zempty.bin) that
       opens the container alone &#x2013; the seed writes it there before init,
       open and push (workflow quarantine): the stage exists, the name is a file
       name without a slash; then written (immutable, drop first to change)</dd>
-  <dt id="stage~91"><a class="permalink" href="#stage~91"><b>stage quarantine
+  <dt id="stage~93"><a class="permalink" href="#stage~93"><b>stage quarantine
     keyfile drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the key file name record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~92"><a class="permalink" href="#stage~92"><b>stage quarantine
+  <dt id="stage~94"><a class="permalink" href="#stage~94"><b>stage quarantine
     swap add &lt;stage&gt; &lt;device&gt;</b></a></dt>
   <dd>Record the swap device of the quarantine&#x2019;s fstab
       (/dev/gpt/illyria-swap.eli: the production&#x2019;s swap, geli onetime,
       usable by a system that holds no key of its own): the stage exists, the
       device is an absolute path; then written (immutable, drop first to
     change)</dd>
-  <dt id="stage~93"><a class="permalink" href="#stage~93"><b>stage quarantine
+  <dt id="stage~95"><a class="permalink" href="#stage~95"><b>stage quarantine
     swap drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the swap device record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~94"><a class="permalink" href="#stage~94"><b>stage quarantine
+  <dt id="stage~96"><a class="permalink" href="#stage~96"><b>stage quarantine
     user add &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Record the show user of the quarantine (brj): the one account its login
       prompt offers &#x2013; created by the build without a group, so neither
       wheel nor operator, with an everyday password read hidden; the stage
       exists, the name is a login name; then written (immutable, drop first to
       change)</dd>
-  <dt id="stage~95"><a class="permalink" href="#stage~95"><b>stage quarantine
+  <dt id="stage~97"><a class="permalink" href="#stage~97"><b>stage quarantine
     user drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the show user record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~96"><a class="permalink" href="#stage~96"><b>stage quarantine rc
+  <dt id="stage~98"><a class="permalink" href="#stage~98"><b>stage quarantine rc
     add &lt;stage&gt; &lt;line&gt;</b></a></dt>
   <dd>Add a line of the quarantine&#x2019;s /etc/rc.conf
       (name=&#x201C;value&#x201D;: hostname, zfs_enable,
@@ -1239,55 +1309,55 @@ elebake freebsd prerequisites
       tmpmfs=&#x201C;YES&#x201D;, varmfs=&#x201C;YES&#x201D; &#x2013; the whole
       configuration, the quarantine mirrors no rc.conf): the stage exists, the
       line has the form; then appended once</dd>
-  <dt id="stage~97"><a class="permalink" href="#stage~97"><b>stage quarantine rc
+  <dt id="stage~99"><a class="permalink" href="#stage~99"><b>stage quarantine rc
     drop &lt;stage&gt; &lt;line&gt;</b></a></dt>
   <dd>Remove a line from the quarantine&#x2019;s rc list: the stage exists, the
       line is listed; then it is removed</dd>
-  <dt id="stage~98"><a class="permalink" href="#stage~98"><b>stage quarantine
+  <dt id="stage~100"><a class="permalink" href="#stage~100"><b>stage quarantine
     show &lt;stage&gt;</b></a></dt>
   <dd>The quarantine description of the stage as notes: dataset, pool,
       partition, key file name, show user, swap, the rc lines, the last snapshot
       and what the container received; the stage exists</dd>
-  <dt id="stage~99"><a class="permalink" href="#stage~99"><b>stage quarantine
+  <dt id="stage~101"><a class="permalink" href="#stage~101"><b>stage quarantine
     dataset open &lt;stage&gt;</b></a></dt>
   <dd>Mount the build root for editing under
       $ELEBAKE_ROOT/mnt/&lt;stage&gt;-quarantine (mount -t zfs, so the
       mountpoint property stays /), devfs below it: the stage exists, the
       dataset is recorded, nothing is mounted there yet; then `stage quarantine
       dataset mount'</dd>
-  <dt id="stage~100"><a class="permalink" href="#stage~100"><b>stage quarantine
+  <dt id="stage~102"><a class="permalink" href="#stage~102"><b>stage quarantine
     dataset close &lt;stage&gt;</b></a></dt>
   <dd>Unmount the build root and its devfs: the stage exists, the root is
       mounted; then `stage quarantine dataset umount'</dd>
-  <dt id="stage~101"><a class="permalink" href="#stage~101"><b>stage quarantine
+  <dt id="stage~103"><a class="permalink" href="#stage~103"><b>stage quarantine
     snapshot &lt;stage&gt;</b></a></dt>
   <dd>Snapshot the quarantine root (&lt;dataset&gt;@&lt;stage&gt;-&lt;stamp&gt;,
       recursive) and record the name: the stage exists, the dataset is recorded,
       the root is not mounted (a quiescent tree), the baseline is signed; then
       `stage quarantine snapshot take' and the record</dd>
-  <dt id="stage~102"><a class="permalink" href="#stage~102"><b>stage rescue
+  <dt id="stage~104"><a class="permalink" href="#stage~104"><b>stage rescue
     dataset drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the source dataset record of the stage (the dataset itself stays):
       the stage exists and has the record; then it is removed</dd>
-  <dt id="stage~103"><a class="permalink" href="#stage~103"><b>stage rescue pool
+  <dt id="stage~105"><a class="permalink" href="#stage~105"><b>stage rescue pool
     add &lt;stage&gt; &lt;pool&gt;</b></a></dt>
   <dd>Record the name of the pool every card carries (zcard): the stage exists,
       the name is a ZFS pool name; then written (immutable, drop first to
       change)</dd>
-  <dt id="stage~104"><a class="permalink" href="#stage~104"><b>stage rescue pool
+  <dt id="stage~106"><a class="permalink" href="#stage~106"><b>stage rescue pool
     drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the pool name record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~105"><a class="permalink" href="#stage~105"><b>stage rescue
+  <dt id="stage~107"><a class="permalink" href="#stage~107"><b>stage rescue
     tools add &lt;stage&gt; &lt;package&gt;</b></a></dt>
   <dd>Take one package into the rescue system&#x2019;s tool list: the stage
       exists, the name is a package name (pkg(8)); an entry already listed is a
       note</dd>
-  <dt id="stage~106"><a class="permalink" href="#stage~106"><b>stage rescue
+  <dt id="stage~108"><a class="permalink" href="#stage~108"><b>stage rescue
     tools drop &lt;stage&gt; &lt;package&gt;</b></a></dt>
   <dd>Take one package out of the tool list: the stage exists and lists it; then
       the line is removed</dd>
-  <dt id="stage~107"><a class="permalink" href="#stage~107"><b>stage rescue
+  <dt id="stage~109"><a class="permalink" href="#stage~109"><b>stage rescue
     config add &lt;stage&gt; &lt;path&gt;</b></a></dt>
   <dd>Take one absolute path into the mirror list (a file or a directory of the
       production root, copied as it is by stage rescue config mirror): the stage
@@ -1295,7 +1365,7 @@ elebake freebsd prerequisites
       here is decrypted, and nothing that cannot be revoked belongs here: the
       card carries keys with their own passphrases, never the seed (seed.gpg
       stays on the production root)</dd>
-  <dt id="stage~108"><a class="permalink" href="#stage~108"><b>stage rescue
+  <dt id="stage~110"><a class="permalink" href="#stage~110"><b>stage rescue
     transient add &lt;stage&gt; &lt;path&gt;</b></a></dt>
   <dd>Take one absolute path into the transient list &#x2013; a directory of the
       rescue root that gets a writable layer in memory at every boot (tmpfs over
@@ -1303,37 +1373,37 @@ elebake freebsd prerequisites
       an entry already listed is a note. The root itself is read-only on the
       card (stage rescue push), /tmp and /var are memory disks; what is written
       in a session is gone at the next boot</dd>
-  <dt id="stage~109"><a class="permalink" href="#stage~109"><b>stage rescue
+  <dt id="stage~111"><a class="permalink" href="#stage~111"><b>stage rescue
     transient drop &lt;stage&gt; &lt;path&gt;</b></a></dt>
   <dd>Take one path out of the transient list: the stage exists and lists it;
       then the line is removed</dd>
-  <dt id="stage~110"><a class="permalink" href="#stage~110"><b>stage rescue
+  <dt id="stage~112"><a class="permalink" href="#stage~112"><b>stage rescue
     config drop &lt;stage&gt; &lt;path&gt;</b></a></dt>
   <dd>Take one path out of the mirror list: the stage exists and lists it; then
       the line is removed</dd>
-  <dt id="stage~111"><a class="permalink" href="#stage~111"><b>stage rescue show
+  <dt id="stage~113"><a class="permalink" href="#stage~113"><b>stage rescue show
     &lt;stage&gt;</b></a></dt>
   <dd>The rescue description of the stage as notes: dataset, pool, package, key
       file, tools, config, local lines, sources, users, the cards, the patches,
       the last snapshot and what each medium received; the stage exists</dd>
-  <dt id="stage~112"><a class="permalink" href="#stage~112"><b>stage rescue
+  <dt id="stage~114"><a class="permalink" href="#stage~114"><b>stage rescue
     dataset open &lt;stage&gt;</b></a></dt>
   <dd>Mount the rescue root for editing under
       $ELEBAKE_ROOT/mnt/&lt;stage&gt;-rescue (mount -t zfs, so the mountpoint
       property stays /), devfs below it: the stage exists, the dataset is
       recorded, nothing is mounted there yet; then `stage rescue dataset
     mount'</dd>
-  <dt id="stage~113"><a class="permalink" href="#stage~113"><b>stage rescue
+  <dt id="stage~115"><a class="permalink" href="#stage~115"><b>stage rescue
     dataset close &lt;stage&gt;</b></a></dt>
   <dd>Unmount the rescue root and its devfs: the stage exists, the root is
       mounted; then `stage rescue dataset umount'</dd>
-  <dt id="stage~114"><a class="permalink" href="#stage~114"><b>stage rescue
+  <dt id="stage~116"><a class="permalink" href="#stage~116"><b>stage rescue
     config mirror &lt;stage&gt;</b></a></dt>
   <dd>Copy every listed path from the production root into the mounted rescue
       root, as it is (owner, mode, an encrypted file stays encrypted): the stage
       exists, the root is mounted, the list is not empty; then `stage rescue
       config copy'</dd>
-  <dt id="stage~115"><a class="permalink" href="#stage~115"><b>stage rescue
+  <dt id="stage~117"><a class="permalink" href="#stage~117"><b>stage rescue
     snapshot &lt;stage&gt;</b></a></dt>
   <dd>Snapshot the rescue root (&lt;dataset&gt;@&lt;stage&gt;-&lt;stamp&gt;,
       recursive for any child) and record the name as the stage&#x2019;s rescue
@@ -1342,47 +1412,50 @@ elebake freebsd prerequisites
       last step &#x2013; a token that refused at the end of a long run leaves
       none, and an unsigned image must not reach a card); then `stage rescue
       snapshot take', then the record</dd>
-  <dt id="stage~116"><a class="permalink" href="#stage~116"><b>stage rescue
+  <dt id="stage~118"><a class="permalink" href="#stage~118"><b>stage rescue
     status &lt;stage&gt;</b></a></dt>
   <dd>What the machine holds against the description: the stage exists; then
       `stage rescue status show' (the dataset tree and its snapshots as zfs
       lists them, the mount point, the description as notes)</dd>
-  <dt id="stage~117"><a class="permalink" href="#stage~117"><b>stage marker
+  <dt id="stage~119"><a class="permalink" href="#stage~119"><b>stage marker
     record &lt;stage&gt; &lt;BootXXXX&gt; &lt;filepath&gt;</b></a></dt>
   <dd>Record which load option carries the marker and where its value file lives
       (bookkeeping only &#x2013; no NVRAM): the stage exists, the load option
       and the absolute path are well-formed; then `stage marker store'</dd>
-  <dt id="stage~118"><a class="permalink" href="#stage~118"><b>stage marker
+  <dt id="stage~120"><a class="permalink" href="#stage~120"><b>stage marker
     write &lt;stage&gt; &lt;restore|new&gt;</b></a></dt>
   <dd>Write the marker into the recorded load option: `restore' puts the value
       from the recorded file back (the file is read when the privileged act
       runs; empty or unreadable is an error there), `new' always generates. The
       marker is recorded: rewrite to `stage marker value &lt;restore|new&gt;
       &lt;stage&gt;', else an error line</dd>
-  <dt id="stage~119"><a class="permalink" href="#stage~119"><b>stage marker
+  <dt id="stage~121"><a class="permalink" href="#stage~121"><b>stage marker
     &lt;stage&gt; &lt;BootXXXX&gt; [&lt;filepath&gt;]</b></a></dt>
   <dd>Write the boot-entry marker into that load option: a batch of two &#x2013;
       the RECORD (bootvar + value-file path, bookkeeping, acts) and the WRITE
       (NVRAM byte surgery, inspect-by-default &#x2013; pipe the output to sudo
       sh). The value comes from the file, or is generated when the file is
     empty</dd>
-  <dt id="stage~120"><a class="permalink" href="#stage~120"><b>stage marker
+  <dt id="stage~122"><a class="permalink" href="#stage~122"><b>stage marker
     rotate &lt;stage&gt;</b></a></dt>
   <dd>Rotate the marker: a NEW value into the recorded load option and value
       file. The marker is recorded: rewrite to `stage marker write &lt;stage&gt;
       new' (inspect-by-default, pipe to sudo sh), else an error line</dd>
-  <dt id="stage~121"><a class="permalink" href="#stage~121"><b>stage site mk
+  <dt id="stage~123"><a class="permalink" href="#stage~123"><b>stage site mk
     &lt;stage&gt;</b></a></dt>
   <dd>Write local/site.mk of the stage&#x2019;s checkout: the stage and its
-      checkout exist; the header, then the measured parts (board, keys, marker,
-      origin, disks) and the baselines appended in file order to site.mk.new;
-      the install (rendered, clean, placed) and the report. Run under sudo: the
-      key store, the marker and the origin are EFI variables</dd>
-  <dt id="stage~122"><a class="permalink" href="#stage~122"><b>stage site mk
+      checkout exist; site.mk.new made empty with mode 0600; the header, then
+      the measured parts (board, keys, marker, origin, disks) and the public
+      baselines appended in file order to site.mk.new, the secret baselines
+      (*_SECRET, *_DURESS, *_SALT) appended by a running script from their
+      records &#x2013; they pass through no command line and no output; the
+      install (rendered, clean, placed) and the report. Run under sudo: the key
+      store, the marker and the origin are EFI variables</dd>
+  <dt id="stage~124"><a class="permalink" href="#stage~124"><b>stage site mk
     report &lt;stage&gt; [&lt;file&gt;]</b></a></dt>
   <dd>Show the written site.mk of the stage (default: local/site.mk of its
       checkout) as comment lines</dd>
-  <dt id="stage~123"><a class="permalink" href="#stage~123"><b>stage tpm key
+  <dt id="stage~125"><a class="permalink" href="#stage~125"><b>stage tpm key
     &lt;stage&gt;</b></a></dt>
   <dd>Make the storage key the loader&#x2019;s sessions salt to persistent under
       loader.trust.tpm.key.handle: the stage exists, the leaf is set, the work
@@ -1401,7 +1474,7 @@ elebake freebsd prerequisites
       and removed, the tmpfs unmounted, the directory gone); else a comment
       line. The check compares the physical path: mount(8) prints the resolved
       path, a database behind a symlink is still found</dd>
-  <dt id="stage~124"><a class="permalink" href="#stage~124"><b>stage tpm policy
+  <dt id="stage~126"><a class="permalink" href="#stage~126"><b>stage tpm policy
     &lt;stage&gt;</b></a></dt>
   <dd>Write the two policies the sealed objects are created under, on the RAM
       disk: owner.policy (PolicyPCR over loader.trust.tpm.keyfile.pcrs,
@@ -1410,7 +1483,7 @@ elebake freebsd prerequisites
       duress.nv, PolicyPCR). First the checks (stage tpm policy check), then the
       operands, then one trial session per role; the trial PolicySecret counts
       the PIN index, so pinCount is written back to 0 at the end</dd>
-  <dt id="stage~125"><a class="permalink" href="#stage~125"><b>stage tpm
+  <dt id="stage~127"><a class="permalink" href="#stage~127"><b>stage tpm
     hierarchy</b></a></dt>
   <dd>Set the owner and the lockout password of the TPM to the 32 bytes
       &lt;workdir&gt;/auth-hierarchy.hex spells, once, from empty: the work
@@ -1419,8 +1492,8 @@ elebake freebsd prerequisites
       owner passes the file; the boot path needs none of it (the loader and
       earlboot authorize through the indices themselves). Lost: the
       firmware&#x2019;s TPM clear, then everything anew</dd>
-  <dt id="stage~126"><a class="permalink" href="#stage~126"><b>stage tpm seal
-    &lt;stage&gt; &lt;owner|duress&gt; &lt;secret-file&gt;</b></a></dt>
+  <dt id="stage~128"><a class="permalink" href="#stage~128"><b>stage tpm seal
+    &lt;stage&gt; &lt;owner|duress|code&gt; &lt;secret-file&gt;</b></a></dt>
   <dd>Seal the secret into the persistent object of the role (refused while a
       freeze mark stands: stage freeze check): owner &#x2013; the first handle
       of loader.trust.tpm.keyfile.handles, under owner.policy, with the owner
@@ -1430,8 +1503,14 @@ elebake freebsd prerequisites
       prerequisites hold (stage tpm seal check role), the passphrase is read
       where the role has one, the object is created, loaded, persisted. The
       owner&#x2019;s secret is the production root&#x2019;s key file; the duress
-      one is the decoy root&#x2019;s key file</dd>
-  <dt id="stage~127"><a class="permalink" href="#stage~127"><b>stage tpm counter
+      one is the decoy root&#x2019;s key file. code &#x2013; the object of
+      loader.trust.tpm.code.handle, under PolicyPCR over
+      loader.trust.tpm.code.pcrs with the bank THIS boot published
+      (loader.trust.tpm.code.bank), no auth value: the secret file is the time
+      code&#x2019;s secret, the unlock baseline is appended; seal it after a
+      boot whose measurements the owner accepts, and again after every change of
+      the loader or of a measured value</dd>
+  <dt id="stage~129"><a class="permalink" href="#stage~129"><b>stage tpm counter
     &lt;stage&gt;</b></a></dt>
   <dd>Define the increment-only counters: loader.trust.tpm.counter.nv (the
       loader raises it when the duress object opened) and, when the stage names
@@ -1442,7 +1521,7 @@ elebake freebsd prerequisites
       NV_Increment, attributes nt=counter|policywrite|authread|no_da: anyone
       reads the number, nobody lowers it &#x2013; the trace of a duress boot, of
       a halt)</dd>
-  <dt id="stage~128"><a class="permalink" href="#stage~128"><b>stage tpm duress
+  <dt id="stage~130"><a class="permalink" href="#stage~130"><b>stage tpm duress
     &lt;stage&gt;</b></a></dt>
   <dd>Define the duress index loader.trust.tpm.duress.nv, a TPM_NT_PIN_PASS
       index whose authValue is the duress passphrase&#x2019;s sha256 (the same
@@ -1457,7 +1536,7 @@ elebake freebsd prerequisites
       counter&#x2019;s business (duress.count.nv, raised by the loader on the
       first duress unseal). After a duress event: stage tpm duress reset (the
       count read, then back to 0), then stage tpm seal again</dd>
-  <dt id="stage~129"><a class="permalink" href="#stage~129"><b>stage tpm duress
+  <dt id="stage~131"><a class="permalink" href="#stage~131"><b>stage tpm duress
     reset &lt;stage&gt;</b></a></dt>
   <dd>After a duress event (the owner is back with the recovery slot): write
       pinCount 0 pinLimit 0xffffffff into loader.trust.tpm.duress.nv as the
@@ -1471,7 +1550,7 @@ elebake freebsd prerequisites
       read &lt;stage&gt; duress (the trial PolicySecret needs the passphrase),
       stage tpm policy, stage tpm seal for both roles, the probes; then
       loaderconf mk, include, push (the leaf rides on the medium)</dd>
-  <dt id="stage~130"><a class="permalink" href="#stage~130"><b>stage tpm duress
+  <dt id="stage~132"><a class="permalink" href="#stage~132"><b>stage tpm duress
     count &lt;stage&gt;</b></a></dt>
   <dd>Define the second counter loader.trust.tpm.duress.count.nv, the one
       earlboot raises for a boot answer of the coercion class (duress_count_act,
@@ -1482,7 +1561,7 @@ elebake freebsd prerequisites
       &lt;workdir&gt;/count-sealed.hex for `stage tpm duress count record'. The
       stage exists, the leaf is set, the work directory ready; then `stage tpm
       duress count make'</dd>
-  <dt id="stage~131"><a class="permalink" href="#stage~131"><b>stage tpm duress
+  <dt id="stage~133"><a class="permalink" href="#stage~133"><b>stage tpm duress
     count record &lt;stage&gt;</b></a></dt>
   <dd>Take the counter&#x2019;s value stage tpm duress count left in
       &lt;workdir&gt;/count-sealed.hex (16 hex characters) and record it as
@@ -1494,7 +1573,7 @@ elebake freebsd prerequisites
       path) &#x2013; after `stage kenv drop &lt;stage&gt;
       loader.trust.tpm.duress.count.sealed': the record is immutable, a
       differing value is refused</dd>
-  <dt id="stage~132"><a class="permalink" href="#stage~132"><b>stage tpm anchor
+  <dt id="stage~134"><a class="permalink" href="#stage~134"><b>stage tpm anchor
     &lt;stage&gt;</b></a></dt>
   <dd>Define the two time-anchor indices: loader.trust.tpm.anchor.nv, which the
       loader writes at record commit under PolicyPCR over the cap PCR in its
@@ -1508,20 +1587,30 @@ elebake freebsd prerequisites
       anchor makes a forged RTC agree with the TPM clock and the NVMe counters,
       which only grow. No secret is involved: the anchor carries an HMAC under
       the record material, the shutdown index a plain digest</dd>
-  <dt id="stage~133"><a class="permalink" href="#stage~133"><b>stage tpm probe
-    &lt;stage&gt; &lt;owner|duress&gt; &lt;secret-file&gt;</b></a></dt>
+  <dt id="stage~135"><a class="permalink" href="#stage~135"><b>stage tpm probe
+    &lt;stage&gt; &lt;owner|duress|code&gt; &lt;secret-file&gt;</b></a></dt>
   <dd>Unseal the role&#x2019;s object the way the loader does &#x2013; a session
       salted to loader.trust.tpm.key.handle, the role&#x2019;s policy replayed
       &#x2013; and compare with the secret file: the stage exists, then the
       role&#x2019;s probe (stage tpm probe role): its prerequisites (the same as
       the seal&#x2019;s), the unseal, and for duress the pinCount written back
-      to 0 (the PolicySecret counted)</dd>
-  <dt id="stage~134"><a class="permalink" href="#stage~134"><b>stage tpm
+      to 0 (the PolicySecret counted). code is not unsealed (its register is
+      capped after the loader): the object&#x2019;s policy is compared with this
+      boot&#x2019;s bank and the digits of this half minute are printed for the
+      second device</dd>
+  <dt id="stage~136"><a class="permalink" href="#stage~136"><b>stage tpm enroll
+    &lt;stage&gt; &lt;secret-file&gt;</b></a></dt>
+  <dd>Show what the second device needs to display the same code as the loader:
+      the stage exists, the secret file holds 32 bytes; then the otpauth URI on
+      the terminal (the secret in base32, SHA256, six digits, 30 s). The device
+      must support SHA256 time codes. This line IS the secret: who reads it
+      shows the code on any screen</dd>
+  <dt id="stage~137"><a class="permalink" href="#stage~137"><b>stage tpm
     clean</b></a></dt>
   <dd>Wipe what the family left on the work directory: the auth hashes,
       contexts, policies, key files (rm -P, the RAM disk is unmounted by the
       owner); the work directory ready; then `stage tpm wipe'</dd>
-  <dt id="stage~135"><a class="permalink" href="#stage~135"><b>stage tpm status
+  <dt id="stage~138"><a class="permalink" href="#stage~138"><b>stage tpm status
     &lt;stage&gt;</b></a></dt>
   <dd>What the TPM holds against what the stage expects: the persistent handles,
       the counter&#x2019;s public area, the two anchor indices; the stage
@@ -1552,66 +1641,24 @@ elebake freebsd prerequisites
 </dl>
 </section>
 <section class="Ss">
-<h3 class="Ss" id="Workflows~2"><a class="permalink" href="#Workflows~2">Workflows</a></h3>
-<p class="Pp">The recurring sequences of commands, as text to read and to type
-    after: rebuild, pcr-learn, kenv-change, baseline-relearn, inventory-drop,
-    policy-change, tpm-seal, halt-relearn, duress-reseal, restore
-    (template/workflow/*.md).</p>
-<dl class="Bl-tag">
-  <dt id="workflow~4"><a class="permalink" href="#workflow~4"><b>workflow</b></a></dt>
-  <dd>List the workflows: one line per file of template/workflow, name and title
-      (the file&#x2019;s first line); the same as `workflow list'</dd>
-  <dt id="workflow~5"><a class="permalink" href="#workflow~5"><b>workflow
-    list</b></a></dt>
-  <dd>List the workflows: per file of template/workflow one `workflow line
-      &lt;name&gt;'; none is a comment line</dd>
-  <dt id="workflow~6"><a class="permalink" href="#workflow~6"><b>workflow show
-    &lt;name&gt;</b></a></dt>
-  <dd>Print a workflow: the file exists (workflow exists), then its text as it
-      is (workflow render) &#x2013; commands and the comments between them, to
-      read and to type after</dd>
-</dl>
-</section>
-<section class="Ss">
-<h3 class="Ss" id="Workflows~3"><a class="permalink" href="#Workflows~3">Workflows</a></h3>
-<p class="Pp">The recurring sequences of commands, as text to read and to type
-    after: rebuild, pcr-learn, kenv-change, baseline-relearn, inventory-drop,
-    policy-change, tpm-seal, halt-relearn, duress-reseal, restore
-    (template/workflow/*.md).</p>
-<dl class="Bl-tag">
-  <dt id="workflow~7"><a class="permalink" href="#workflow~7"><b>workflow</b></a></dt>
-  <dd>List the workflows: one line per file of template/workflow, name and title
-      (the file&#x2019;s first line); the same as `workflow list'</dd>
-  <dt id="workflow~8"><a class="permalink" href="#workflow~8"><b>workflow
-    list</b></a></dt>
-  <dd>List the workflows: per file of template/workflow one `workflow line
-      &lt;name&gt;'; none is a comment line</dd>
-  <dt id="workflow~9"><a class="permalink" href="#workflow~9"><b>workflow show
-    &lt;name&gt;</b></a></dt>
-  <dd>Print a workflow: the file exists (workflow exists), then its text as it
-      is (workflow render) &#x2013; commands and the comments between them, to
-      read and to type after</dd>
-</dl>
-</section>
-<section class="Ss">
 <h3 class="Ss" id="Medium"><a class="permalink" href="#Medium">Medium</a></h3>
 <p class="Pp">The physical boot medium: bind it, back up its loader, swap, roll
     back.</p>
 <dl class="Bl-tag">
-  <dt id="stage~136"><a class="permalink" href="#stage~136"><b>stage quarantine
+  <dt id="stage~139"><a class="permalink" href="#stage~139"><b>stage quarantine
     dataset add &lt;stage&gt; &lt;dataset&gt;</b></a></dt>
   <dd>Record the quarantine&#x2019;s build root dataset (zroot/ROOT/zempty, a
       boot environment on the production pool whose basename names the root on
       the container&#x2019;s pool): the stage exists, the name is a ZFS dataset
       name; then written (immutable: identical re-add is a no-op, a differing
       one is refused &#x2013; drop first)</dd>
-  <dt id="stage~137"><a class="permalink" href="#stage~137"><b>stage quarantine
+  <dt id="stage~140"><a class="permalink" href="#stage~140"><b>stage quarantine
     dataset make &lt;stage&gt;</b></a></dt>
   <dd>Create the build root on the production pool, empty: the stage exists, the
       dataset is recorded; then `stage quarantine dataset create' (mountpoint /
       and canmount noauto &#x2013; a boot environment nothing mounts by itself;
       the base set fills it)</dd>
-  <dt id="stage~138"><a class="permalink" href="#stage~138"><b>stage quarantine
+  <dt id="stage~141"><a class="permalink" href="#stage~141"><b>stage quarantine
     build &lt;stage&gt;</b></a></dt>
   <dd>Build the opened quarantine root, in phases: the stage exists, the root is
       mounted; then `stage quarantine package install' (the base set, no
@@ -1620,14 +1667,14 @@ elebake freebsd prerequisites
       bound' (the show user when one is recorded: `user write' reads its
       password hidden), `guard write' (rc.d geomcheck from the template),
       `baseline' (the signed manifest of the tree). Then close and snapshot</dd>
-  <dt id="stage~139"><a class="permalink" href="#stage~139"><b>stage quarantine
+  <dt id="stage~142"><a class="permalink" href="#stage~142"><b>stage quarantine
     user write &lt;stage&gt;</b></a></dt>
   <dd>Create the show user in the mounted quarantine root: the stage exists, the
       root is mounted, the user is recorded, the RAM disk is mounted; then
       `stage quarantine user read' (the password twice, hidden, hashed onto the
       RAM disk) and `stage quarantine user file' (useradd without a group, the
       hash set, the file removed)</dd>
-  <dt id="stage~140"><a class="permalink" href="#stage~140"><b>stage quarantine
+  <dt id="stage~143"><a class="permalink" href="#stage~143"><b>stage quarantine
     package install &lt;stage&gt;</b></a></dt>
   <dd>Install the base set into the mounted quarantine root from this
       machine&#x2019;s repositories, no kernel (the medium&#x2019;s, verified,
@@ -1636,12 +1683,12 @@ elebake freebsd prerequisites
       set&#x2019;s version does not move with a patch level; its members do):
       the stage exists, the root is mounted; then `stage quarantine package
     pkg'</dd>
-  <dt id="stage~141"><a class="permalink" href="#stage~141"><b>stage quarantine
+  <dt id="stage~144"><a class="permalink" href="#stage~144"><b>stage quarantine
     rc write &lt;stage&gt;</b></a></dt>
   <dd>Write /etc/rc.conf of the mounted quarantine root from the rc lines: the
       stage exists, the root is mounted, the list is not empty; then `stage
       quarantine rc file'</dd>
-  <dt id="stage~142"><a class="permalink" href="#stage~142"><b>stage quarantine
+  <dt id="stage~145"><a class="permalink" href="#stage~145"><b>stage quarantine
     frame write &lt;stage&gt;</b></a></dt>
   <dd>Write the frame of the mounted quarantine root: the stage exists, the root
       is mounted; then `stage quarantine frame file' &#x2013; fstab (the swap
@@ -1650,7 +1697,7 @@ elebake freebsd prerequisites
       root password, which nobody knows), the root password set to 48 random
       bytes nobody keeps (the show user comes with `stage quarantine user
       write')</dd>
-  <dt id="stage~143"><a class="permalink" href="#stage~143"><b>stage quarantine
+  <dt id="stage~146"><a class="permalink" href="#stage~146"><b>stage quarantine
     guard write &lt;stage&gt;</b></a></dt>
   <dd>Write the guard into the mounted quarantine root: the stage exists, the
       root is mounted; then `stage quarantine guard file' &#x2013;
@@ -1658,7 +1705,7 @@ elebake freebsd prerequisites
       (after mountcritlocal, before zpool, kld and zfs: every pool but the root
       pool exported, every GELI provider not in use detached, foreign mounts
       unmounted, tpm.ko unloaded), checked with sh -n and placed in rcorder</dd>
-  <dt id="stage~144"><a class="permalink" href="#stage~144"><b>stage quarantine
+  <dt id="stage~147"><a class="permalink" href="#stage~147"><b>stage quarantine
     baseline &lt;stage&gt;</b></a></dt>
   <dd>Take the baseline of the quarantine root &#x2013; the manifest of its tree
       (every file and symlink, LC_ALL=C sorted, `path sha256=hash' / `path
@@ -1666,7 +1713,7 @@ elebake freebsd prerequisites
       stage/&lt;stage&gt;/quarantine/baseline/MANIFEST(.asc): the stage exists,
       the root is mounted, the key is pinned; then `stage quarantine baseline
       write' and `attest'</dd>
-  <dt id="stage~145"><a class="permalink" href="#stage~145"><b>stage quarantine
+  <dt id="stage~148"><a class="permalink" href="#stage~148"><b>stage quarantine
     container init &lt;stage&gt;</b></a></dt>
   <dd>Prepare the container, once: GELI on the partition (AES-XTS 256,
       HMAC/SHA256, BOOT, NODELETE, the TPM&#x2019;s file alone, no passphrase,
@@ -1676,19 +1723,19 @@ elebake freebsd prerequisites
       the stage exists, partition, pool and keyfile are recorded, the RAM disk
       is mounted and the file on it; then `stage quarantine container geli' and
       `container pool'</dd>
-  <dt id="stage~146"><a class="permalink" href="#stage~146"><b>stage quarantine
+  <dt id="stage~149"><a class="permalink" href="#stage~149"><b>stage quarantine
     container open &lt;stage&gt;</b></a></dt>
   <dd>Attach the container with the TPM&#x2019;s file and import its pool
       without mounting (altroot
       $ELEBAKE_ROOT/mnt/&lt;stage&gt;-quarantine-container): the stage exists,
       partition, pool and keyfile are recorded, the RAM disk is mounted and the
       file on it; then `stage quarantine container attach'</dd>
-  <dt id="stage~147"><a class="permalink" href="#stage~147"><b>stage quarantine
+  <dt id="stage~150"><a class="permalink" href="#stage~150"><b>stage quarantine
     container close &lt;stage&gt;</b></a></dt>
   <dd>Export the container&#x2019;s pool and detach the partition: the stage
       exists, partition and pool are recorded; then `stage quarantine container
       detach'</dd>
-  <dt id="stage~148"><a class="permalink" href="#stage~148"><b>stage quarantine
+  <dt id="stage~151"><a class="permalink" href="#stage~151"><b>stage quarantine
     push &lt;stage&gt;</b></a></dt>
   <dd>Send the recorded snapshot into the container: the stage exists, the
       snapshot is recorded, the container opens (stage quarantine container
@@ -1697,7 +1744,7 @@ elebake freebsd prerequisites
       read-only (a session leaves nothing), the GUID is proven, the receipt is
       recorded, the container closes. After it the witness of the container
       moves: stage witness measure, conf, anchor</dd>
-  <dt id="stage~149"><a class="permalink" href="#stage~149"><b>stage quarantine
+  <dt id="stage~152"><a class="permalink" href="#stage~152"><b>stage quarantine
     verify &lt;stage&gt;</b></a></dt>
   <dd>Check the container against the baseline without sending, three questions:
       does it hold the recorded snapshot (GUID) with a read-only root, is the
@@ -1706,13 +1753,13 @@ elebake freebsd prerequisites
       beyond it): the stage exists, the snapshot is recorded, the baseline is
       signed; then attest verify, container open, check, mount, tree check,
       umount, close</dd>
-  <dt id="stage~150"><a class="permalink" href="#stage~150"><b>stage rescue
+  <dt id="stage~153"><a class="permalink" href="#stage~153"><b>stage rescue
     dataset add &lt;stage&gt; &lt;dataset&gt;</b></a></dt>
   <dd>Record the rescue root dataset (zroot/ROOT/rescue, a boot environment on
       the production pool): the stage exists, the name is a ZFS dataset name;
       then written (immutable: identical re-add is a no-op, a differing one is
       refused &#x2013; drop first)</dd>
-  <dt id="stage~151"><a class="permalink" href="#stage~151"><b>stage rescue
+  <dt id="stage~154"><a class="permalink" href="#stage~154"><b>stage rescue
     transient write &lt;stage&gt;</b></a></dt>
   <dd>Write the transient frame into the mounted rescue root: the stage exists,
       the root is mounted, the transient list is not empty; then `stage rescue
@@ -1721,22 +1768,31 @@ elebake freebsd prerequisites
       /etc/rc.conf.d/rescue_union naming the listed paths, /etc/rc.conf.d/tmp
       (tmpmfs) and /etc/rc.conf.d/var (varmfs, unless /var is itself in the
       list)</dd>
-  <dt id="stage~152"><a class="permalink" href="#stage~152"><b>stage rescue card
+  <dt id="stage~155"><a class="permalink" href="#stage~155"><b>stage rescue card
     add &lt;stage&gt; &lt;medium&gt; &lt;partition&gt;</b></a></dt>
   <dd>Record the rescue partition of a medium (da1p3): the stage and the medium
       exist, the name is a GPT partition name; then written under
       rescue/cards/&lt;medium&gt; (immutable, drop first to change)</dd>
-  <dt id="stage~153"><a class="permalink" href="#stage~153"><b>stage rescue card
+  <dt id="stage~156"><a class="permalink" href="#stage~156"><b>stage rescue card
     drop &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Forget the rescue partition record of a medium: the stage exists and has
       it; then it is removed</dd>
-  <dt id="stage~154"><a class="permalink" href="#stage~154"><b>stage rescue
+  <dt id="stage~157"><a class="permalink" href="#stage~157"><b>stage rescue
     dataset make &lt;stage&gt;</b></a></dt>
   <dd>Create the rescue root on the production pool, empty: the stage exists,
       the dataset is recorded; then `stage rescue dataset create' (ONE dataset,
       mountpoint / and canmount noauto &#x2013; a boot environment the loader
       can name and nothing mounts by itself; the meta package fills it)</dd>
-  <dt id="stage~155"><a class="permalink" href="#stage~155"><b>stage rescue
+  <dt id="stage~158"><a class="permalink" href="#stage~158"><b>stage rescue
+    snapshot drop &lt;stage&gt; &lt;snapshot&gt;</b></a></dt>
+  <dd>Destroy an old snapshot of the rescue root on the machine
+      (&lt;dataset&gt;@&lt;snapshot&gt;, recursive): the stage exists, the
+      dataset is recorded, the snapshot is free (stage rescue snapshot free: not
+      the recorded one, not the receipt of a card); then `stage rescue snapshot
+      destroy'. The cards follow at their next push: the stream is received with
+      -F, which takes from a card what the machine no longer has &#x2013; the
+      room an increment needs</dd>
+  <dt id="stage~159"><a class="permalink" href="#stage~159"><b>stage rescue
     baseline &lt;stage&gt;</b></a></dt>
   <dd>Take the baseline of the rescue root &#x2013; the manifest of its tree
       (every file and symlink, LC_ALL=C sorted, `path sha256=hash' / `path
@@ -1747,23 +1803,37 @@ elebake freebsd prerequisites
       the owner. Close the root and take the snapshot right after: the snapshot
       and this manifest are one image, `stage rescue verify' checks a card
       against it</dd>
-  <dt id="stage~156"><a class="permalink" href="#stage~156"><b>stage rescue
+  <dt id="stage~160"><a class="permalink" href="#stage~160"><b>stage rescue
     passphrase &lt;stage&gt;</b></a></dt>
   <dd>Read the rescue passphrase hidden, twice, into
       &lt;workdir&gt;/auth-rescue.txt on the RAM disk (geli init -J and geli
       attach -j take the file; it is what the owner types at the rescue boot):
       the stage exists, the work directory is a mounted RAM disk; then `stage
       rescue passphrase read'</dd>
-  <dt id="stage~157"><a class="permalink" href="#stage~157"><b>stage rescue card
+  <dt id="stage~161"><a class="permalink" href="#stage~161"><b>stage rescue card
     init &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Prepare a medium&#x2019;s rescue partition, once: GELI (AES-XTS 256,
       HMAC/SHA256, BOOT, NODELETE, slot 0 = the rescue passphrase together with
       the key file, its own master key), every sector written (HMAC needs it),
       the pool created on it with ROOT below, exported again: the stage exists,
       the medium is inserted, the partition, the pool and the key file are
-      recorded, the passphrase file is there; then `stage rescue card geli' and
+      recorded, the passphrase file is there; then `stage rescue card geli',
+      `stage rescue card zero write' (the last megabyte dd leaves open) and
       `stage rescue card pool'</dd>
-  <dt id="stage~158"><a class="permalink" href="#stage~158"><b>stage rescue card
+  <dt id="stage~162"><a class="permalink" href="#stage~162"><b>stage rescue card
+    zero &lt;stage&gt; &lt;medium&gt;</b></a></dt>
+  <dd>Give every sector of the medium&#x2019;s rescue partition its HMAC: a
+      sector never written since geli init or since a resize (workflow
+      card-grow) fails the authentication, the kernel logs `Failed to
+      authenticate' at every taste, and a sector changed by someone else answers
+      the same way &#x2013; written with zeros, the unwritten ones are gone and
+      only a changed one is left to fail. A sector that authenticates is read
+      and never written: no data is touched. The stage exists, the medium is
+      inserted, the partition, the pool and the key file are recorded, the
+      passphrase file is there; then `stage rescue card zero write', then `stage
+      rescue card detach'. The card changed: the witnesses anew (stage witness
+      measure)</dd>
+  <dt id="stage~163"><a class="permalink" href="#stage~163"><b>stage rescue card
     open &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Attach the medium&#x2019;s rescue partition (passphrase and key file) and
       import its pool without mounting (altroot
@@ -1771,12 +1841,12 @@ elebake freebsd prerequisites
       the medium is inserted, the partition, the pool and the key file are
       recorded, the passphrase file is there; then `stage rescue card
     attach'</dd>
-  <dt id="stage~159"><a class="permalink" href="#stage~159"><b>stage rescue card
+  <dt id="stage~164"><a class="permalink" href="#stage~164"><b>stage rescue card
     close &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Export the medium&#x2019;s pool and detach its rescue partition: the stage
       exists, the partition and the pool are recorded; then `stage rescue card
       detach'</dd>
-  <dt id="stage~160"><a class="permalink" href="#stage~160"><b>stage rescue push
+  <dt id="stage~165"><a class="permalink" href="#stage~165"><b>stage rescue push
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Send the recorded snapshot to the medium&#x2019;s card: the stage exists,
       the snapshot is recorded, the card opens (stage rescue card open), the
@@ -1784,63 +1854,63 @@ elebake freebsd prerequisites
       card holds after), bootfs is set, the root on the card is set read-only
       (the rescue is transient), the snapshot on the card is verified against
       the source, the receipt is recorded, the card closes</dd>
-  <dt id="stage~161"><a class="permalink" href="#stage~161"><b>stage rescue
+  <dt id="stage~166"><a class="permalink" href="#stage~166"><b>stage rescue
     verify &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Check a card against the baseline without sending, three questions: does
       the card hold the recorded snapshot (GUID) with a read-only root, is the
       baseline manifest signed by the pinned key, and is the tree on the card
       exactly the baseline (every entry present and unchanged, nothing beyond
       it) &#x2013; the stage exists, the snapshot is recorded, the baseline is
-      there and verified, the card opens, the root is mounted read-only, the
-      tree is checked, the root is unmounted, the card closes. Anything found is
-      an error naming it</dd>
-  <dt id="stage~162"><a class="permalink" href="#stage~162"><b>stage rescue
+      there and verified, the card opens, the tree is checked (stage rescue tree
+      check mounts the root read-only and unmounts it at every way out), the
+      card closes. Anything found is an error naming it</dd>
+  <dt id="stage~167"><a class="permalink" href="#stage~167"><b>stage rescue
     package add &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Record the name of the meta package that describes the rescue system
       (illyria-rescue): the stage exists, the name is a package name; then
       written (immutable, drop first to change)</dd>
-  <dt id="stage~163"><a class="permalink" href="#stage~163"><b>stage rescue
+  <dt id="stage~168"><a class="permalink" href="#stage~168"><b>stage rescue
     package drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the meta package name of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~164"><a class="permalink" href="#stage~164"><b>stage rescue
+  <dt id="stage~169"><a class="permalink" href="#stage~169"><b>stage rescue
     keyfile add &lt;stage&gt; &lt;path&gt;</b></a></dt>
   <dd>Record the GELI key file of the cards as the loader names it
       (/boot/keys/zroot.key, in the boot tree on the card; the host reads the
       stage copy, stage/&lt;stage&gt;/boot&lt;path&gt;): the stage exists, the
       path is absolute; then written (immutable, drop first to change). The slot
       opens with the rescue passphrase AND this file, as zroot does</dd>
-  <dt id="stage~165"><a class="permalink" href="#stage~165"><b>stage rescue
+  <dt id="stage~170"><a class="permalink" href="#stage~170"><b>stage rescue
     keyfile drop &lt;stage&gt;</b></a></dt>
   <dd>Forget the key file record of the stage: the stage exists and has the
       record; then it is removed</dd>
-  <dt id="stage~166"><a class="permalink" href="#stage~166"><b>stage rescue
+  <dt id="stage~171"><a class="permalink" href="#stage~171"><b>stage rescue
     source add &lt;stage&gt; &lt;tool&gt; &lt;path&gt;</b></a></dt>
   <dd>Record the checkout a tool is packaged from (elvboot, vpn-switch): the
       stage exists, the tool is a package name, the path is absolute; then
       written under rescue/sources/&lt;tool&gt; (immutable, drop first to
       change). `stage rescue tool package' runs `make package' there</dd>
-  <dt id="stage~167"><a class="permalink" href="#stage~167"><b>stage rescue
+  <dt id="stage~172"><a class="permalink" href="#stage~172"><b>stage rescue
     source drop &lt;stage&gt; &lt;tool&gt;</b></a></dt>
   <dd>Forget the checkout record of a tool: the stage exists and has the record;
       then it is removed</dd>
-  <dt id="stage~168"><a class="permalink" href="#stage~168"><b>stage rescue
+  <dt id="stage~173"><a class="permalink" href="#stage~173"><b>stage rescue
     local add &lt;stage&gt; &lt;line&gt;</b></a></dt>
   <dd>Take one rc.conf line into /etc/rc.conf.local of the rescue system
       &#x2013; what the rescue deliberately keeps different from the production,
       whose rc.conf travels 1:1 (sshd_enable=&#x201C;NO&#x201D;): the stage
       exists, the line is name=&#x201C;value&#x201D;; a line already listed is a
       note</dd>
-  <dt id="stage~169"><a class="permalink" href="#stage~169"><b>stage rescue
+  <dt id="stage~174"><a class="permalink" href="#stage~174"><b>stage rescue
     local drop &lt;stage&gt; &lt;line&gt;</b></a></dt>
   <dd>Take one line out of the rc.conf.local list: the stage exists and lists
       it; then the line is removed</dd>
-  <dt id="stage~170"><a class="permalink" href="#stage~170"><b>stage rescue
+  <dt id="stage~175"><a class="permalink" href="#stage~175"><b>stage rescue
     local write &lt;stage&gt;</b></a></dt>
   <dd>Write /etc/rc.conf.local of the mounted rescue root from the local lines:
       the stage exists, the root is mounted, the list is not empty; then `stage
       rescue local file'</dd>
-  <dt id="stage~171"><a class="permalink" href="#stage~171"><b>stage rescue user
+  <dt id="stage~176"><a class="permalink" href="#stage~176"><b>stage rescue user
     add &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Take a user of this machine into the rescue system: the stage exists, the
       user exists here (pw usershow); then recorded under
@@ -1848,17 +1918,17 @@ elebake freebsd prerequisites
       groups, home, shell, gecos (immutable, drop first to change). The password
       hash is not a record: `stage rescue user mirror' takes it from
       master.passwd when it runs as root. `root' takes its password only</dd>
-  <dt id="stage~172"><a class="permalink" href="#stage~172"><b>stage rescue user
+  <dt id="stage~177"><a class="permalink" href="#stage~177"><b>stage rescue user
     drop &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Forget a user record of the stage: the stage exists and has the record;
       then it is removed</dd>
-  <dt id="stage~173"><a class="permalink" href="#stage~173"><b>stage rescue user
+  <dt id="stage~178"><a class="permalink" href="#stage~178"><b>stage rescue user
     mirror &lt;stage&gt;</b></a></dt>
   <dd>Create the recorded users in the mounted rescue root with the uid, gid,
       groups, home and shell they have here, and copy their password hashes (and
       root&#x2019;s) from master.passwd: the stage exists, the root is mounted,
       users are recorded; then `stage rescue user write'</dd>
-  <dt id="stage~174"><a class="permalink" href="#stage~174"><b>stage rescue tool
+  <dt id="stage~179"><a class="permalink" href="#stage~179"><b>stage rescue tool
     package &lt;stage&gt; &lt;tool&gt;</b></a></dt>
   <dd>Build a tool&#x2019;s package from its recorded checkout into the
       stage&#x2019;s repository THROUGH ITS PORT: the stage exists, the checkout
@@ -1868,21 +1938,21 @@ elebake freebsd prerequisites
       distfiles), `make makesum package' in &lt;checkout&gt;/port with the
       stage&#x2019;s work directory and repository; the meta package names the
       tool by the port&#x2019;s origin</dd>
-  <dt id="stage~175"><a class="permalink" href="#stage~175"><b>stage rescue
+  <dt id="stage~180"><a class="permalink" href="#stage~180"><b>stage rescue
     package build &lt;stage&gt;</b></a></dt>
   <dd>Build the meta package into the stage&#x2019;s repository: the stage
       exists, the package name is recorded, the tool list is not empty; then
       `stage rescue manifest render' into +MANIFEST, `stage rescue package
       create' (pkg create -M), `stage rescue repo index' (pkg repo, and the
       repository configuration the install reads)</dd>
-  <dt id="stage~176"><a class="permalink" href="#stage~176"><b>stage rescue
+  <dt id="stage~181"><a class="permalink" href="#stage~181"><b>stage rescue
     package install &lt;stage&gt;</b></a></dt>
   <dd>Install the meta package into the mounted rescue root &#x2013; and with it
       the base sets, every tool, elvboot and vpn-switch, from this
       machine&#x2019;s repositories and the stage&#x2019;s: the stage exists,
       the root is mounted, the package is built; then `stage rescue package
     pkg'</dd>
-  <dt id="stage~177"><a class="permalink" href="#stage~177"><b>stage rescue
+  <dt id="stage~182"><a class="permalink" href="#stage~182"><b>stage rescue
     patch add &lt;stage&gt; &lt;name&gt; &lt;script&gt;
     &lt;user&gt;</b></a></dt>
   <dd>Record a patch of the built rescue root: the stage exists, the name has
@@ -1898,11 +1968,11 @@ elebake freebsd prerequisites
       the signer&#x2019;s public key). `stage rescue patch apply' runs every
       patch as root INSIDE the mounted root (a one-shot jail): sh &lt;script&gt;
       &lt;user&gt; &lt;resources&gt;</dd>
-  <dt id="stage~178"><a class="permalink" href="#stage~178"><b>stage rescue
+  <dt id="stage~183"><a class="permalink" href="#stage~183"><b>stage rescue
     patch drop &lt;stage&gt; &lt;name&gt;</b></a></dt>
   <dd>Forget a patch record of the stage: the stage exists and has it; then it
       is removed (the resource directory stays: the owner&#x2019;s files)</dd>
-  <dt id="stage~179"><a class="permalink" href="#stage~179"><b>stage rescue
+  <dt id="stage~184"><a class="permalink" href="#stage~184"><b>stage rescue
     patch apply &lt;stage&gt;</b></a></dt>
   <dd>Apply every recorded patch inside the mounted rescue root, in name order:
       the stage exists, the root is mounted; then per patch `stage rescue patch
@@ -1911,7 +1981,7 @@ elebake freebsd prerequisites
       jail on the root, the script as root in it) &#x2013; fail-fast, the first
       failing patch stops the batch. No patch recorded is a note. A phase of
       `stage rescue build', right before the baseline</dd>
-  <dt id="stage~180"><a class="permalink" href="#stage~180"><b>stage rescue
+  <dt id="stage~185"><a class="permalink" href="#stage~185"><b>stage rescue
     kernel mirror &lt;stage&gt;</b></a></dt>
   <dd>Take the kernel of the stage&#x2019;s boot tree over into the mounted
       rescue root: the stage exists, the root is mounted, boot/kernel/kernel is
@@ -1921,7 +1991,7 @@ elebake freebsd prerequisites
       `stage build kernel' baked it from the fork; so what rc loads at run time
       (kld_list, the Linuxolator&#x2019;s fdescfs) was built with the kernel
       that runs. The package&#x2019;s copy under /boot/kernel goes.</dd>
-  <dt id="stage~181"><a class="permalink" href="#stage~181"><b>stage rescue
+  <dt id="stage~186"><a class="permalink" href="#stage~186"><b>stage rescue
     build &lt;stage&gt;</b></a></dt>
   <dd>Build the opened rescue root, in phases: the stage exists, the root is
       mounted; then `stage rescue package install' (the meta package and
@@ -1933,7 +2003,7 @@ elebake freebsd prerequisites
       close and snapshot &#x2013; the baseline signs with the token at the very
       end of the run: a PIN prompt missed there leaves the manifest unsigned,
       and `stage rescue baseline' alone signs it</dd>
-  <dt id="stage~182"><a class="permalink" href="#stage~182"><b>stage rescue card
+  <dt id="stage~187"><a class="permalink" href="#stage~187"><b>stage rescue card
     rekey &lt;stage&gt; &lt;medium&gt; &lt;old-keyfile&gt;</b></a></dt>
   <dd>After a rotation of the key file (zroot.key): set slot 0 of the
       medium&#x2019;s rescue partition to the rescue passphrase and the NEW
@@ -1941,65 +2011,65 @@ elebake freebsd prerequisites
       stage exists, the medium is inserted, the partition and the key file are
       recorded, the passphrase file is there; then `stage rescue card
     setkey'</dd>
-  <dt id="stage~183"><a class="permalink" href="#stage~183"><b>stage pool import
+  <dt id="stage~188"><a class="permalink" href="#stage~188"><b>stage pool import
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Import the medium&#x2019;s pool writable, from its GPT label (confined: no
       device scan), rooted under $ELEBAKE_ROOT/mnt/&lt;stage&gt;-&lt;medium&gt;:
       the description checked, then `stage pool mount' &#x2013; idempotent, an
       imported pool stays as it is</dd>
-  <dt id="stage~184"><a class="permalink" href="#stage~184"><b>stage pool import
+  <dt id="stage~189"><a class="permalink" href="#stage~189"><b>stage pool import
     readonly &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Import the medium&#x2019;s pool read-only (adopt reads, nothing is
       written), rooted under $ELEBAKE_ROOT/mnt/&lt;stage&gt;-&lt;medium&gt;: the
       description checked, then `stage pool mount readonly' &#x2013;
     idempotent</dd>
-  <dt id="stage~185"><a class="permalink" href="#stage~185"><b>stage pool export
+  <dt id="stage~190"><a class="permalink" href="#stage~190"><b>stage pool export
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Unmount the boot dataset and export the medium&#x2019;s pool (the reverse
       of stage pool import): the description checked, then `stage pool unmount'
       &#x2013; idempotent, a pool that is not imported is nothing to do</dd>
-  <dt id="stage~186"><a class="permalink" href="#stage~186"><b>stage tree sync
+  <dt id="stage~191"><a class="permalink" href="#stage~191"><b>stage tree sync
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Write the stage&#x2019;s boot/ tree onto the medium&#x2019;s dataset: the
       medium prepared (pool imported, dataset mounted), then snapshot + copy +
       verify (fail-fast), then close (rollback if the tree is not the manifest)
       and pool export &#x2013; close and export ALWAYS run (the batch keeps
       going), so the medium is never left half-written or imported</dd>
-  <dt id="stage~187"><a class="permalink" href="#stage~187"><b>stage tree
+  <dt id="stage~192"><a class="permalink" href="#stage~192"><b>stage tree
     snapshot &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Snapshot the medium&#x2019;s boot dataset (elebake-&lt;stamp&gt;) before
       it is rewritten: the medium prepared, then `stage tree snap', then `stage
       tree prune' (the older elebake-* snapshots beyond ELEBAKE_SNAPSHOT_KEEP
       go)</dd>
-  <dt id="stage~188"><a class="permalink" href="#stage~188"><b>stage tree copy
+  <dt id="stage~193"><a class="permalink" href="#stage~193"><b>stage tree copy
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Replace the boot/ tree on the medium with the stage&#x2019;s boot/: the
       medium prepared, the manifest written and attested (both idempotent), then
       `stage tree write'</dd>
-  <dt id="stage~189"><a class="permalink" href="#stage~189"><b>stage tree verify
+  <dt id="stage~194"><a class="permalink" href="#stage~194"><b>stage tree verify
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Inspect the boot tree on the medium against the stage&#x2019;s manifest,
       both directions: the medium prepared, the manifest written, the findings
       taken (stage tree findings), then `stage tree matches' &#x2013; a finding
       fails the command</dd>
-  <dt id="stage~190"><a class="permalink" href="#stage~190"><b>stage tree close
+  <dt id="stage~195"><a class="permalink" href="#stage~195"><b>stage tree close
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Leave the medium consistent: the medium prepared, the findings taken
       (stage tree findings), then `stage tree judge' &#x2013; a tree that IS the
       manifest stays (the snapshot kept as history), a tree that is not goes
       back to the newest elebake snapshot</dd>
-  <dt id="stage~191"><a class="permalink" href="#stage~191"><b>stage adopt
+  <dt id="stage~196"><a class="permalink" href="#stage~196"><b>stage adopt
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Take the boot tree FROM the medium into the stage&#x2019;s boot/ (the
       reverse direction: a card you trust becomes the description): the medium
       prepared read-only, then `stage adopt copy', then pool export</dd>
-  <dt id="stage~192"><a class="permalink" href="#stage~192"><b>stage device
+  <dt id="stage~197"><a class="permalink" href="#stage~197"><b>stage device
     &lt;stage&gt; &lt;medium&gt; &lt;/dev/node&gt;
     [&lt;mountpoint&gt;]</b></a></dt>
   <dd>Register a NAMED deploy medium (its backups sort under
       backup/&lt;medium&gt;): the stage exists, the medium name and the device
       node are well-formed; then `stage medium record'</dd>
-  <dt id="stage~193"><a class="permalink" href="#stage~193"><b>stage boot tree
+  <dt id="stage~198"><a class="permalink" href="#stage~198"><b>stage boot tree
     &lt;stage&gt; &lt;medium&gt; &lt;gpt-label&gt;
     &lt;pool/dataset&gt;</b></a></dt>
   <dd>Register where the medium&#x2019;s boot tree lives (used by stage
@@ -2010,7 +2080,7 @@ elebake freebsd prerequisites
       EFI system partition: `stage boot tree record', else an error line. A
       medium that is not inserted is registered unchecked (a dump replays this
       command; the batches that need the card check it when they run)</dd>
-  <dt id="stage~194"><a class="permalink" href="#stage~194"><b>stage backup
+  <dt id="stage~199"><a class="permalink" href="#stage~199"><b>stage backup
     &lt;stage&gt; &lt;medium&gt; [&lt;label&gt;
     [&lt;description&gt;]]</b></a></dt>
   <dd>Save the loader currently ON that medium as a backup RECORD
@@ -2020,12 +2090,12 @@ elebake freebsd prerequisites
       medium mount' (the card verified when it runs), `stage backup take',
       `stage medium release'. Label defaults to the UTC stamp, description to
       medium/stage/user</dd>
-  <dt id="stage~195"><a class="permalink" href="#stage~195"><b>stage backup list
+  <dt id="stage~200"><a class="permalink" href="#stage~200"><b>stage backup list
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Show the backup records of that medium, oldest first (label, created,
       sha256, description &#x2013; the view for a rollback decision): the stage
       and the medium exist; then `stage backup table'</dd>
-  <dt id="stage~196"><a class="permalink" href="#stage~196"><b>stage rollback
+  <dt id="stage~201"><a class="permalink" href="#stage~201"><b>stage rollback
     &lt;stage&gt; &lt;medium&gt; [&lt;label&gt;]</b></a></dt>
   <dd>Put a backup back onto the medium &#x2013; but FIRST save what is on the
       medium now as record suspect-&lt;stamp&gt; (quietly: the loader about to
@@ -2034,13 +2104,13 @@ elebake freebsd prerequisites
       intact), then the acts on one mount: `stage medium mount' (the card
       verified when it runs), `stage backup take', `stage rollback write' (the
       hash verified on the medium), `stage medium release'</dd>
-  <dt id="stage~197"><a class="permalink" href="#stage~197"><b>stage deploy
+  <dt id="stage~202"><a class="permalink" href="#stage~202"><b>stage deploy
     &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>The loader swap onto the NAMED medium: the stage and the medium exist, the
       device is present, the signed loader is there and newer than the built
       one; then `stage deploy write' (mount, backup record of what is there,
       copy, hash check, umount)</dd>
-  <dt id="stage~198"><a class="permalink" href="#stage~198"><b>stage medium
+  <dt id="stage~203"><a class="permalink" href="#stage~203"><b>stage medium
     stamp &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Stamp the medium&#x2019;s letter onto its ESP (, one byte): the loader
       reads it as the identity of the card it was loaded from, the anchor
@@ -2050,7 +2120,7 @@ elebake freebsd prerequisites
       Threat model assumed: the letter is an identity, not a secret; a thief who
       copies a card copies the letter, and the anchor in the TPM still says
       which letter booted last</dd>
-  <dt id="stage~199"><a class="permalink" href="#stage~199"><b>stage medium
+  <dt id="stage~204"><a class="permalink" href="#stage~204"><b>stage medium
     identify &lt;stage&gt; &lt;medium&gt;</b></a></dt>
   <dd>Which card is in? The stage exists, the medium is registered, its device
       node is present; then `stage medium stamp read' mounts the ESP read-only
@@ -2060,23 +2130,59 @@ elebake freebsd prerequisites
 </dl>
 </section>
 <section class="Ss">
-<h3 class="Ss" id="Trust_foundation_(catalogs_and,_soon,_claims/gates/policies)"><a class="permalink" href="#Trust_foundation_(catalogs_and,_soon,_claims/gates/policies)">Trust
-  foundation (catalogs and, soon, claims/gates/policies)</a></h3>
+<h3 class="Ss" id="Diagnostics"><a class="permalink" href="#Diagnostics">Diagnostics</a></h3>
 <p class="Pp">Toolchain readiness checks; each backend answers for itself.</p>
 <dl class="Bl-tag">
-  <dt id="stage~200"><a class="permalink" href="#stage~200"><b>stage measure
+  <dt id="freebsd"><a class="permalink" href="#freebsd"><b>freebsd
+    prerequisites</b></a></dt>
+  <dd>Check the FreeBSD source-build environment at generation time: the source
+      repo is set and a git repo, the curated tool list is set and every tool
+      installed; then the ok line</dd>
+  <dt id="last"><a class="permalink" href="#last"><b>last</b></a></dt>
+  <dd>Text terminal: the most recent invocations (trace files, newest first)
+      with their verdict from the trace&#x2019;s final EXIT_BITS; view one with
+      `last &lt;n&gt; | sh'</dd>
+  <dt id="openpgp~5"><a class="permalink" href="#openpgp~5"><b>openpgp
+    prerequisites</b></a></dt>
+  <dd>Act terminal: the runtime check of the GnuPG attest toolchain. No card
+      requirement here: gpg is card-agnostic (a keyring stub routes to the card
+      transparently), and a pure-keyring key needs no card at all</dd>
+  <dt id="pem~5"><a class="permalink" href="#pem~5"><b>pem
+    prerequisites</b></a></dt>
+  <dd>Act terminal: the runtime check of the uefisign file-signing
+    toolchain</dd>
+  <dt id="pkcs11~5"><a class="permalink" href="#pkcs11~5"><b>pkcs11
+    prerequisites</b></a></dt>
+  <dd>Can we sign with a token RIGHT NOW? Checked at generation: the module and
+      bridge are configured, the bridge&#x2019;s library is set, osslsigncode
+      and pkcs11-tool are installed, the module and the bridge library exist;
+      then the functional probe &#x2013; a token answers via PC/SC (only its
+      failure triggers the staged diagnosis: check first, complain second)</dd>
+  <dt id="prerequisites"><a class="permalink" href="#prerequisites"><b>prerequisites
+    verify</b></a></dt>
+  <dd>Fan out to every present backend&#x2019;s own prerequisites check; none is
+      a comment line</dd>
+</dl>
+</section>
+<section class="Ss">
+<h3 class="Ss" id="Trust_foundation"><a class="permalink" href="#Trust_foundation">Trust
+  foundation</a></h3>
+<p class="Pp">The catalogs of the trust foundation: macros, claims, gates,
+    policies and expectations, and what is rendered from them.</p>
+<dl class="Bl-tag">
+  <dt id="stage~205"><a class="permalink" href="#stage~205"><b>stage measure
     &lt;stage&gt; [&lt;container&gt;]</b></a></dt>
   <dd>List the measurements the containers&#x2019; catalogs offer in the
       stage&#x2019;s checkout, with their descriptions: one `stage measure list
       &lt;container&gt; &lt;stage&gt;' per container of ELEBAKE_CONTAINERS, or
       the one container given</dd>
-  <dt id="stage~201"><a class="permalink" href="#stage~201"><b>stage action
+  <dt id="stage~206"><a class="permalink" href="#stage~206"><b>stage action
     &lt;stage&gt; [&lt;container&gt;]</b></a></dt>
   <dd>List the actions the containers&#x2019; catalogs offer in the
       stage&#x2019;s checkout, with their descriptions: one `stage action list
       &lt;container&gt; &lt;stage&gt;' per container of ELEBAKE_CONTAINERS, or
       the one container given</dd>
-  <dt id="stage~202"><a class="permalink" href="#stage~202"><b>stage when
+  <dt id="stage~207"><a class="permalink" href="#stage~207"><b>stage when
     &lt;stage&gt; [&lt;container&gt;]</b></a></dt>
   <dd>List the firing predicates the containers&#x2019; catalogs offer in the
       stage&#x2019;s checkout, with their descriptions: one `stage when list
@@ -2087,13 +2193,13 @@ elebake freebsd prerequisites
   <dd>Print the entry&#x2019;s name and the description its source carries
       (template/awk/catalog-doc.awk over the catalog file); an entry without one
       says so</dd>
-  <dt id="stage~203"><a class="permalink" href="#stage~203"><b>stage phase
+  <dt id="stage~208"><a class="permalink" href="#stage~208"><b>stage phase
     policy add &lt;stage&gt; &lt;phase&gt; &lt;policy&gt;</b></a></dt>
   <dd>Bind a policy into a phase of the stage: ensure its prerequisites in the
       container that hosts the phase, then append it to the phase&#x2019;s
       policy list (`stage phase policy insert' places it at a position
     instead)</dd>
-  <dt id="stage~204"><a class="permalink" href="#stage~204"><b>stage phase
+  <dt id="stage~209"><a class="permalink" href="#stage~209"><b>stage phase
     policy insert &lt;stage&gt; &lt;phase&gt; &lt;policy&gt;
     &lt;position&gt;</b></a></dt>
   <dd>Bind a policy into a phase of the stage at a 1-based position among the
@@ -2101,32 +2207,32 @@ elebake freebsd prerequisites
       that hosts the phase, then `stage phase policy insert check' &#x2013; a
       policy already bound is refused (position is placement, not a move: drop
       first), a position beyond the end plus one is refused</dd>
-  <dt id="stage~205"><a class="permalink" href="#stage~205"><b>stage phase
+  <dt id="stage~210"><a class="permalink" href="#stage~210"><b>stage phase
     policy ensure &lt;stage&gt; &lt;phase&gt; &lt;policy&gt;</b></a></dt>
   <dd>Unroll the containers: one `stage phase policy ensure &lt;container&gt;
       &lt;stage&gt; &lt;phase&gt; &lt;policy&gt;' per container of
       ELEBAKE_CONTAINERS; the container that hosts the phase ensures the policy,
       the others say so in a comment line</dd>
-  <dt id="stage~206"><a class="permalink" href="#stage~206"><b>stage policy
+  <dt id="stage~211"><a class="permalink" href="#stage~211"><b>stage policy
     ensure &lt;stage&gt; &lt;container&gt; &lt;policy&gt;</b></a></dt>
   <dd>The policy&#x2019;s prerequisites in the container: every line
       `&lt;kind&gt; &lt;name&gt;' of the record (`gate &lt;gate&gt;', `trigger
       &lt;trigger&gt;') is one `stage &lt;kind&gt; ensure &lt;stage&gt;
       &lt;container&gt; &lt;name&gt;'</dd>
-  <dt id="stage~207"><a class="permalink" href="#stage~207"><b>stage foundation
+  <dt id="stage~212"><a class="permalink" href="#stage~212"><b>stage foundation
     check &lt;stage&gt;</b></a></dt>
   <dd>The stage exists; every bound policy has its prerequisites (stage phase
       policy ensure, per phase and policy); every baseline the bound policies
       demand is reported when missing (gate slots, macro expectations, and what
       the catalog names demand per template/tbl/baseline-demands.tbl); then the
       summary</dd>
-  <dt id="stage~208"><a class="permalink" href="#stage~208"><b>stage phase show
+  <dt id="stage~213"><a class="permalink" href="#stage~213"><b>stage phase show
     &lt;stage&gt; [&lt;phase&gt;]</b></a></dt>
   <dd>List the phases the stage&#x2019;s checkout offers per container
       (ELEBAKE_CONTAINERS, in that order), each with its bound policies: one
       `stage phase show &lt;container&gt; &lt;stage&gt;' per container; one
       phase in detail with the 2-arg form</dd>
-  <dt id="stage~209"><a class="permalink" href="#stage~209"><b>stage phase
+  <dt id="stage~214"><a class="permalink" href="#stage~214"><b>stage phase
     policy drop &lt;stage&gt; &lt;phase&gt; &lt;policy&gt;</b></a></dt>
   <dd>Unbind a policy from a stage&#x2019;s phase (the policy itself survives):
       the stage exists and the phase binds the policy, then the line is
@@ -2160,7 +2266,9 @@ elebake freebsd prerequisites
       gates of PHASE_KERNEL and later: the loader reads loader.trust.conf after
       PHASE_LOADER, a key bound earlier finds no value and the claim stays
       skipped. Then the record is written &#x2013; an identical re-add is a
-      no-op, a different one is refused (immutable; drop first)</dd>
+      no-op, a different one is refused (immutable; drop first). The hash of a
+      sentinel answer is a secret and does not come this way: `answer add',
+      `answer file add' and `answer hash add' write its record from a file</dd>
   <dt id="expectation~2"><a class="permalink" href="#expectation~2"><b>expectation
     drop &lt;expectation&gt;</b></a></dt>
   <dd>Remove a expectation: it exists, no claim names it as its expectation (a
@@ -2275,32 +2383,65 @@ elebake freebsd prerequisites
     collect</b></a></dt>
   <dd>List the arsenal record files (macros, expectations, claims, triggers,
       gates, policies) that belong into an archive</dd>
+  <dt id="foundation~3"><a class="permalink" href="#foundation~3"><b>foundation
+    import &lt;family&gt; &lt;absfile&gt;</b></a></dt>
+  <dd>Import ONE arsenal record from another database as a file: the way a
+      record that holds a secret &#x2013; an expectation with the hash of a
+      sentinel answer &#x2013; travels in a dump; the line names the path, the
+      running script moves the record. The family is one that travels so
+      (expectations) and the source an absolute path to a record file; then
+      `foundation import file': the line is checked (`string &lt;loader-gate&gt;
+      &lt;64 hex&gt;'), an identical record is a no-op, a different one is
+      refused (immutable; drop first)</dd>
   <dt id="answer"><a class="permalink" href="#answer"><b>answer hash add
-    &lt;stage&gt; &lt;phase&gt; &lt;loader-gate&gt; &lt;name&gt; &lt;hash&gt;
-    &lt;policy-template&gt;</b></a></dt>
-  <dd>One sentinel answer class in one batch: the hash is 64 hex digits and the
-      template policy exists; then expectation &lt;name&gt; (string, label
-      &lt;loader-gate&gt;, value &lt;hash&gt; = sha256(salt+word) exactly as the
-      loader publishes loader.trust.&lt;loader-gate&gt;.answer), claim
-      &lt;name&gt; over measure_answer, gate &lt;name&gt; with `-' and `.' as
-      &#x2019;_&#x2019;, policy &lt;name&gt; with the triggers of the template,
-      and the binding to &lt;phase&gt; of &lt;stage&gt;. Assumes the sentinel of
-      &lt;loader-gate&gt; is bound in the loader (sentinel_act, leafs
-      question/salt/display) and the container of &lt;phase&gt; has
+    &lt;stage&gt; &lt;phase&gt; &lt;loader-gate&gt; &lt;name&gt;
+    &lt;basename&gt; &lt;policy-template&gt;</b></a></dt>
+  <dd>One sentinel answer class in one batch, its hash named, not given:
+      &lt;basename&gt; is what `secret add' kept, its line is the hash, 64
+      lower-case hex digits = sha256(salt+word) exactly as the loader publishes
+      loader.trust.&lt;loader-gate&gt;.answer. The command line names the
+      secret, the running script moves the line into the record and the kept
+      file goes &#x2013; the hash is in no argument, no trace, no history. The
+      names are record names, the secret is at hand, the template policy exists;
+      then expectation &lt;name&gt; (string, label &lt;loader-gate&gt;, the
+      hash), claim &lt;name&gt; over measure_answer, gate &lt;name&gt; with `-'
+      and `.' as &#x2019;_&#x2019;, policy &lt;name&gt; with the triggers of the
+      template, and the binding to &lt;phase&gt; of &lt;stage&gt;. Assumes the
+      sentinel of &lt;loader-gate&gt; is bound in the loader (sentinel_act,
+      leafs question/salt/display) and the container of &lt;phase&gt; has
       measure_answer. Names stay neutral (fish-3, not fish-halt): whoever reads
       the database must not learn the class from the name</dd>
+  <dt id="expectation~4"><a class="permalink" href="#expectation~4"><b>expectation
+    secret add &lt;name&gt; &lt;label&gt; &lt;basename&gt;</b></a></dt>
+  <dd>Store a secret expectation &#x2013; the hash of a sentinel answer, 64
+      lower-case hex digits = sha256(salt+word) &#x2013; named, not given:
+      &lt;basename&gt; is what `secret add' kept. The names are record names and
+      the secret is at hand; then the running script writes `secret
+      &lt;label&gt; &lt;hash&gt;' as foundation/expectations/&lt;name&gt; (0600)
+      &#x2013; the type word `secret' is what tells every display, check and
+      dump that the value is none to print &#x2013; or finds the record
+      unchanged &#x2013; and the kept file goes. `expectation add' is the form
+      for public values; the hash is in no argument, no trace, no history</dd>
+  <dt id="expectation~5"><a class="permalink" href="#expectation~5"><b>expectation
+    secret from string</b></a></dt>
+  <dd>Give every answer hash of this database its type word: each expectation
+      that a claim measures with measure_answer and whose record still says
+      `string &lt;label&gt; &lt;hash&gt;' (written before the type word existed)
+      is rewritten to `secret &lt;label&gt; &lt;hash&gt;' by a running script,
+      file to file. Run it once after the upgrade; a record that says `secret'
+      already is left alone</dd>
   <dt id="answer~2"><a class="permalink" href="#answer~2"><b>answer add
     &lt;stage&gt; &lt;phase&gt; &lt;loader-gate&gt; &lt;name&gt;
     &lt;policy-template&gt;</b></a></dt>
   <dd>Add one sentinel answer class with the word read HIDDEN from the terminal
       when the batch runs &#x2013; twice, both must match &#x2013; and hashed
-      with the stage&#x2019;s salt (stage kenv add &lt;stage&gt;
-      loader.trust.&lt;loader-gate&gt;.salt &lt;hex&gt;). The word reaches
-      neither argv, trace, history, the batch text nor the generator: the
-      running script leaves only sha256(salt+word) in a file of the database,
-      the next line lifts it into `answer hash add' and removes the file. Write
-      the word down BEFORE typing it (inventory, paper): the database keeps only
-      the hash</dd>
+      with the stage&#x2019;s salt (stage kenv random &lt;stage&gt;
+      loader.trust.&lt;loader-gate&gt;.salt 16). Neither the word nor its hash
+      reaches argv, trace, history, the batch text or the generator: the running
+      script leaves sha256(salt+word) as the kept secret answer-&lt;name&gt;
+      (.tmp/secret, 0600), `answer hash add' moves it from there into the
+      record, and the file goes. Write the word down BEFORE typing it
+      (inventory, paper): the database keeps only the hash</dd>
   <dt id="answer~3"><a class="permalink" href="#answer~3"><b>answer drop
     &lt;stage&gt; &lt;phase&gt; &lt;name&gt;</b></a></dt>
   <dd>Remove one answer class in reverse order: the binding in &lt;phase&gt;,
@@ -2310,13 +2451,15 @@ elebake freebsd prerequisites
   <dd>Roll out every answer class of a table file, one line per class
       `&lt;name&gt; &lt;policy-template&gt; &lt;word...&gt;' (the word is the
       rest of the line, spaces kept; no word = the empty answer; `#' lines and
-      blank lines skipped): the file is readable by its owner only and the salt
-      exists; then per class line `answer line hash' (the word hashed when the
-      batch runs, into .tmp/answer/&lt;name&gt;) and `answer hashed add' (the
-      hash lifted into `answer hash add') &#x2013; the words reach only the
-      running script, never argv, trace, the batch text or the generator. The
-      file IS the written place of the words: keep it on a tmpfs while typing,
-      encrypt and print it, then remove it (rm -P)</dd>
+      blank lines skipped): the file is named by its absolute path and readable
+      by its owner only, and the salt exists; then per class line `answer line
+      hash' (the word hashed when the batch runs, into the kept secret
+      answer-&lt;name&gt;: .tmp/secret, 0600) and `answer hash add' (the hash
+      moved from there into the record, the kept file gone) &#x2013; words and
+      hashes reach only the running scripts, never argv, trace, the batch text
+      or the generator&#x2019;s output. The file IS the written place of the
+      words: keep it on a tmpfs while typing, encrypt and print it, then remove
+      it (rm -P)</dd>
   <dt id="answer~5"><a class="permalink" href="#answer~5"><b>answer file drop
     &lt;stage&gt; &lt;phase&gt; &lt;file&gt;</b></a></dt>
   <dd>Remove every answer class named in a table file (first field of each class
@@ -2339,18 +2482,19 @@ elebake freebsd prerequisites
       measure_answer_matched (the catch-all) &#x2013; name, the phase of
       &lt;stage&gt; that binds it or `unbound', its triggers. The words are not
       here and never were: the inventory has them</dd>
-  <dt id="stage~210"><a class="permalink" href="#stage~210"><b>stage earlboot mk
+  <dt id="stage~215"><a class="permalink" href="#stage~215"><b>stage earlboot mk
     &lt;stage&gt;</b></a></dt>
   <dd>Generate the earlboot rc.d script of the stage into its hooks/earlboot:
       the stage and its checkout exist, the bound measurements&#x2019; demands
       on the boot tree are met (stage require &lt;stage&gt; earlboot), then
       header, constants, state, tools, the catalog functions, the prologue, the
-      phases SYSINIT and MOUNTED in that order, the footer, and the install.
-      Assumes: the record LOADER_TRUST_WORD_SECRET is present when a word claim
-      or handover is bound; mac_bootlock keeps loader.trust.* immutable; the
-      script is installed with `stage earlboot install' and covered by
-      mac_veriexec</dd>
-  <dt id="stage~211"><a class="permalink" href="#stage~211"><b>stage earlboot
+      phases SYSINIT and MOUNTED in that order, the footer, the secrets filled
+      in by path (`stage secrets fill': the hashes of the sentinel answers, from
+      their records into the rendered file), and the install. Assumes: the
+      record LOADER_TRUST_WORD_SECRET is present when a word claim or handover
+      is bound; mac_bootlock keeps loader.trust.* immutable; the script is
+      installed with `stage earlboot install' and covered by mac_veriexec</dd>
+  <dt id="stage~216"><a class="permalink" href="#stage~216"><b>stage earlboot
     test &lt;stage&gt; &lt;dump&gt;</b></a></dt>
   <dd>Replay a captured boot through the CURRENT earlboot of the stage, without
       root and without side effects: the same rendering as `stage earlboot mk'
@@ -2365,13 +2509,13 @@ elebake freebsd prerequisites
       mac_bootlock &amp;&amp; echo `kldstat.mac_bootlock=1'; } &gt;
       /tmp/ram/boot.kenv (the mocks answer only the name=&#x201C;value&#x201D;
       form)</dd>
-  <dt id="stage~212"><a class="permalink" href="#stage~212"><b>stage earlboot
+  <dt id="stage~217"><a class="permalink" href="#stage~217"><b>stage earlboot
     install &lt;stage&gt;</b></a></dt>
   <dd>Install the generated earlboot script as /etc/rc.d/earlboot (root:wheel
       0500; the root dataset, so the earliest userland does not depend on a
       mounted /usr/local) and enable it in /etc/rc.conf.d/earlboot; refused
       while none was generated. Run as root</dd>
-  <dt id="stage~213"><a class="permalink" href="#stage~213"><b>stage elvbootd mk
+  <dt id="stage~218"><a class="permalink" href="#stage~218"><b>stage elvbootd mk
     &lt;stage&gt;</b></a></dt>
   <dd>Generate the elvbootd hooks of the stage into its hooks/: the stage and
       its checkout exist, the bound measurements&#x2019; demands on the boot
@@ -2383,7 +2527,7 @@ elebake freebsd prerequisites
       its phase; plus the glue that plugs a hook into its mechanism:
       hooks/elvbootd (rc.d) when STARTUP or SHUTDOWN is bound,
       hooks/elvboot.devd.conf (devd) when MEDIA is bound</dd>
-  <dt id="stage~214"><a class="permalink" href="#stage~214"><b>stage elvbootd
+  <dt id="stage~219"><a class="permalink" href="#stage~219"><b>stage elvbootd
     test &lt;stage&gt; &lt;phase&gt; &lt;dump&gt;</b></a></dt>
   <dd>Replay one runtime phase (STARTUP, PERIODIC, RESUME, MEDIA, SHUTDOWN)
       through the CURRENT elvbootd catalog of the stage, without root and
@@ -2394,7 +2538,7 @@ elebake freebsd prerequisites
       exit code, every file the run left (appraisals, spool, marks, the boots/
       snapshot of kenv_act). Capture a dump after a boot as for `stage earlboot
       test'</dd>
-  <dt id="stage~215"><a class="permalink" href="#stage~215"><b>stage elvbootd
+  <dt id="stage~220"><a class="permalink" href="#stage~220"><b>stage elvbootd
     install &lt;stage&gt;</b></a></dt>
   <dd>Install the generated hooks under /usr/local/etc/elvboot/ (0500) and wire
       each into its mechanism with the generated glue: STARTUP as
@@ -2402,22 +2546,23 @@ elebake freebsd prerequisites
       /usr/local/etc/periodic/security/900.elvboot, RESUME as a line in
       /etc/rc.resume, MEDIA via /usr/local/etc/devd/elvboot.conf (devd
       restarted). Refused while nothing was generated. Run as root</dd>
-  <dt id="stage~216"><a class="permalink" href="#stage~216"><b>stage foundation
+  <dt id="stage~221"><a class="permalink" href="#stage~221"><b>stage foundation
     make &lt;stage&gt;</b></a></dt>
   <dd>Generate foundation.c from the bound policies into the worktree: the stage
       and its checkout exist, the foundation/ directory is there, then the
       sections rendered in file order into foundation.c.new (header, macros,
-      secrets, prerequisites, gates, phases, dispatch) and installed as one
-      complete file</dd>
-  <dt id="stage~217"><a class="permalink" href="#stage~217"><b>stage foundation
+      secrets, prerequisites, gates, phases, dispatch) the marks of secret
+      expectations filled in by path (`stage secrets fill'), and installed as
+      one complete file</dd>
+  <dt id="stage~222"><a class="permalink" href="#stage~222"><b>stage foundation
     &lt;stage&gt;</b></a></dt>
   <dd>The foundation batch: check, make, report</dd>
-  <dt id="stage~218"><a class="permalink" href="#stage~218"><b>stage foundation
+  <dt id="stage~223"><a class="permalink" href="#stage~223"><b>stage foundation
     report &lt;stage&gt;</b></a></dt>
   <dd>Summarize the foundation of a stage: the checkout, per enum phase its
       bound policies, the referenced gates and the emission target &#x2013;
       notes for the caller</dd>
-  <dt id="stage~219"><a class="permalink" href="#stage~219"><b>stage report
+  <dt id="stage~224"><a class="permalink" href="#stage~224"><b>stage report
     &lt;stage&gt; [&lt;container&gt;]</b></a></dt>
   <dd>The one reading view of a stage: every container, every phase, the bound
       policies, each policy&#x2019;s gate with its claims (measurement,
@@ -2650,13 +2795,17 @@ elebake freebsd prerequisites
       host&#x2019;s address, not a loader value &#x2013; no baseline, no
       rebuild; set, then mk and install</dd>
   <dt id="ELEBAKE_MAKEARGS"><a class="permalink" href="#ELEBAKE_MAKEARGS"><b>ELEBAKE_MAKEARGS</b></a></dt>
-  <dd>Extra make(1) arguments appended to every stand/ component build
-    (stage</dd>
+  <dd>Extra make(1) arguments appended to every stand/ component build (stage
+      build) and to the kernel build and install</dd>
   <dt id="ELEBAKE_PAGER"><a class="permalink" href="#ELEBAKE_PAGER"><b>ELEBAKE_PAGER</b></a></dt>
   <dd>The pager <span class="Li">last \&lt;n\&gt; \| sh</span> opens on a trace
       (stdin from /dev/tty, so it works under <span class="Li">... \|
       sh</span>). No fallback to the login environment: an unset pin is a
       refusal</dd>
+  <dt id="ELEBAKE_SECRET_LIFETIME"><a class="permalink" href="#ELEBAKE_SECRET_LIFETIME"><b>ELEBAKE_SECRET_LIFETIME</b></a></dt>
+  <dd>The minutes a kept secret (.tmp/secret/&lt;basename&gt;, written by secret
+      add) may wait for the command that takes it. `secret prune' removes every
+      older one; `secret add' and `secret list' begin with it</dd>
   <dt id="ELEBAKE_STATE_DB"><a class="permalink" href="#ELEBAKE_STATE_DB"><b>ELEBAKE_STATE_DB</b></a></dt>
   <dd>The state directory of the generated earlboot/elvbootd scripts on the
       target (ELV_STATE in the scripts: appraisal, book, heartbeat, spool,
@@ -2807,7 +2956,7 @@ elebake stage site mk daily-v1
 </section>
 </main>
 <div class="foot" role="doc-pagefooter" aria-label="Manual footer
-  line"><span class="foot-left">elebake</span> <span class="foot-date">November
-  28, 2026</span> <span class="foot-right">ELEBAKE(8)</span></div>
+  line"><span class="foot-left">elebake</span> <span class="foot-date">December
+  12, 2026</span> <span class="foot-right">ELEBAKE(8)</span></div>
 </body>
 </html>

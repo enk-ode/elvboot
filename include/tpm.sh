@@ -151,7 +151,7 @@ __ram_open0() {
 
 #@help _ram_mount0
 # @command ram mount
-# @summary Act terminal (root): the directory and a tmpfs of 64 MiB on it, owned by the database's owner with mode 0700 -- the mount options carry the owner, nothing to chown afterwards
+# @summary Act terminal (root): the directory and a tmpfs of 64 MiB on it, owned by the database's owner with mode 0700 -- the mount options carry the owner, nothing to chown afterwards; a failed mount is an error and exit 1, so the batch stops before a secret is written to the bare directory on the disk
 # @group   provisioning
 # @internal
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk (default .ram under the database)
@@ -161,10 +161,10 @@ _ram_mount0() {
         local d owner uid gid
         d=$(ram_dir)
         owner=$($EXAMINE_FILE_OWNER "$ELEBAKE_BASE/.env/default" 2>/dev/null)
-        owner=${owner:-$(id -u):$(id -g)}
+        test -n "$owner" || owner="$(id -u):$(id -g)"
         uid=${owner%%:*}; gid=${owner#*:}
-        printf '%s\n' "$MODIFY_DIR_CREATE '$d' && chmod 0700 '$d' && chown '${uid:-0}:${gid:-0}' '$d'"
-        printf '%s\n' "mount -t tmpfs -o size=64m,mode=0700,uid=${uid:-0},gid=${gid:-0} tmpfs '$d'"
+        printf '%s\n' "$MODIFY_DIR_CREATE '$d' && chmod 0700 '$d' && chown '$(optional_get_or_else uid '0'):$(optional_get_or_else gid '0')' '$d' || { printf '# Error: %s\\n' 'ram mount: cannot prepare $d' >&2; exit 1; }"
+        printf '%s\n' "mount -t tmpfs -o size=64m,mode=0700,uid=$(optional_get_or_else uid '0'),gid=$(optional_get_or_else gid '0') tmpfs '$d' || { printf '# Error: %s\\n' 'ram mount: no tmpfs on $d -- nothing that follows may write a secret there' >&2; exit 1; }"
         emit_note "RAM disk mounted at $d (64 MiB, owner $owner)"
 }
 
@@ -447,12 +447,13 @@ EOF
 }
 
 #@help ___stage_tpm_seal3
-# @command stage tpm seal <stage> <owner|duress> <secret-file>
-# @summary Seal the secret into the persistent object of the role (refused while a freeze mark stands: stage freeze check): owner -- the first handle of loader.trust.tpm.keyfile.handles, under owner.policy, with the owner passphrase's sha256 as auth value (read hidden twice); duress -- the second handle, under duress.policy, no auth value (the PIN index proves the passphrase). The stage exists, the role's prerequisites hold (stage tpm seal check role), the passphrase is read where the role has one, the object is created, loaded, persisted. The owner's secret is the production root's key file; the duress one is the decoy root's key file
+# @command stage tpm seal <stage> <owner|duress|code> <secret-file>
+# @summary Seal the secret into the persistent object of the role (refused while a freeze mark stands: stage freeze check): owner -- the first handle of loader.trust.tpm.keyfile.handles, under owner.policy, with the owner passphrase's sha256 as auth value (read hidden twice); duress -- the second handle, under duress.policy, no auth value (the PIN index proves the passphrase). The stage exists, the role's prerequisites hold (stage tpm seal check role), the passphrase is read where the role has one, the object is created, loaded, persisted. The owner's secret is the production root's key file; the duress one is the decoy root's key file. code -- the object of loader.trust.tpm.code.handle, under PolicyPCR over loader.trust.tpm.code.pcrs with the bank THIS boot published (loader.trust.tpm.code.bank), no auth value: the secret file is the time code's secret, the unlock baseline is appended; seal it after a boot whose measurements the owner accepts, and again after every change of the loader or of a measured value
 # @group   provisioning
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk the contexts live on (default .ram under the database)
 # @example elebake stage tpm seal daily-v1 owner /tmp/ram/secret.bin
 # @example elebake stage tpm seal daily-v1 duress /tmp/ram/zempty.bin
+# @example elebake stage tpm seal daily-v2 code /tmp/ram/code.bin
 # @see     stage tpm policy
 # @see     stage tpm probe
 #@end
@@ -502,7 +503,7 @@ ___stage_tpm_seal_check_role_duress2() {
 # @see     stage tpm seal
 #@end
 __stage_tpm_seal_check_role3() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner or duress: $1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner, duress or code: $1'"
 }
 
 #@help _stage_tpm_count_sealed1
@@ -555,7 +556,7 @@ _stage_tpm_seal_read_role_duress1() {
 # @see     stage tpm seal
 #@end
 __stage_tpm_seal_read_role2() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner or duress: $1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner, duress or code: $1'"
 }
 
 #@help _stage_tpm_seal_object_role_owner2
@@ -623,7 +624,7 @@ EOF
 # @see     stage tpm seal
 #@end
 __stage_tpm_seal_object_role3() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner or duress: $1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner, duress or code: $1'"
 }
 
 #@help __stage_tpm_secret_readable1
@@ -805,7 +806,7 @@ _stage_tpm_duress_reset_write1() {
         emit_note "stage tpm duress reset '$1': pinCount 0, pinLimit 0xffffffff in $pin"
         cat <<EOF
 export TPM2TOOLS_TCTI=device:/dev/tpm0
-t=\$(mktemp) || exit 1
+t=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1
 printf '\\000\\000\\000\\000\\377\\377\\377\\377' > "\$t"
 tpm2_nvwrite --hierarchy=o --input="\$t" '$pin' --auth="hex:\$(cat '$d/auth-hierarchy.hex')" || { rm -P "\$t"; exit 1; }
 rm -P "\$t"
@@ -951,11 +952,12 @@ EOF
 }
 
 #@help ___stage_tpm_probe3
-# @command stage tpm probe <stage> <owner|duress> <secret-file>
-# @summary Unseal the role's object the way the loader does -- a session salted to loader.trust.tpm.key.handle, the role's policy replayed -- and compare with the secret file: the stage exists, then the role's probe (stage tpm probe role): its prerequisites (the same as the seal's), the unseal, and for duress the pinCount written back to 0 (the PolicySecret counted)
+# @command stage tpm probe <stage> <owner|duress|code> <secret-file>
+# @summary Unseal the role's object the way the loader does -- a session salted to loader.trust.tpm.key.handle, the role's policy replayed -- and compare with the secret file: the stage exists, then the role's probe (stage tpm probe role): its prerequisites (the same as the seal's), the unseal, and for duress the pinCount written back to 0 (the PolicySecret counted). code is not unsealed (its register is capped after the loader): the object's policy is compared with this boot's bank and the digits of this half minute are printed for the second device
 # @group   provisioning
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk the contexts live on (default .ram under the database)
 # @example elebake stage tpm probe daily-v1 duress /tmp/ram/zempty.bin
+# @example elebake stage tpm probe daily-v2 code /tmp/ram/code.bin
 # @see     stage tpm seal
 # @see     stage tpm clean
 #@end
@@ -1000,7 +1002,7 @@ ___stage_tpm_probe_role_duress2() {
 # @see     stage tpm probe
 #@end
 __stage_tpm_probe_role3() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner or duress: $1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: role must be owner, duress or code: $1'"
 }
 
 #@help _stage_tpm_probe_unseal_role_owner2
@@ -1061,6 +1063,245 @@ rm -P u.ctx
 EOF
 }
 
+#@help ___stage_tpm_seal_check_role_code2
+# @command stage tpm seal check role code <stage> <secret-file>
+# @summary The prerequisites of the code's seal: the four leafs are set (key.handle, code.handle, code.pcrs, measure.pcr), the list names the measure register, the secret file holds 32 bytes (the time code's secret), the unlock baseline has its form, the work directory is a mounted RAM disk, the hierarchy password is there, and this boot published the bank the object is sealed against
+# @group   provisioning
+# @internal
+# @see     stage tpm seal
+#@end
+___stage_tpm_seal_check_role_code2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm leaf set '$1' loader.trust.tpm.key.handle"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm leaf set '$1' loader.trust.tpm.code.handle"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm leaf set '$1' loader.trust.tpm.code.pcrs"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm leaf set '$1' loader.trust.tpm.measure.pcr"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm code pcrs valid '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm secret readable $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm code unlock valid '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm workdir ready"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm hierarchy present"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm code bank"
+}
+
+#@help __stage_tpm_code_pcrs_valid1
+# @command stage tpm code pcrs valid <stage>
+# @summary loader.trust.tpm.measure.pcr of the stage is a number from 8 to 23, not the cap PCR, and loader.trust.tpm.code.pcrs (numbers and commas) names it: a comment line, else an error line -- an object sealed to a list without the register would open for a loader that measured nothing
+# @group   provisioning
+# @internal
+# @see     stage tpm seal check role code
+#@end
+__stage_tpm_code_pcrs_valid1() {
+        local k="$ELEBAKE_BASE/stage/$1/kenv" reg="" list="" cap=""
+        reg=$(sed -n 1p "$k/loader.trust.tpm.measure.pcr" 2>/dev/null)
+        list=$(sed -n 1p "$k/loader.trust.tpm.code.pcrs" 2>/dev/null)
+        cap=$(sed -n 1p "$k/loader.trust.tpm.cap.pcr" 2>/dev/null)
+        if ! printf '%s\n' "$reg" | grep -qx '[0-9][0-9]*' || test "$reg" -lt 8 || test "$reg" -gt 15; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: loader.trust.tpm.measure.pcr of $1 is not a PCR from 8 to 15 (16 and 23 can be reset by the running system, 17 to 22 are the DRTM-s): $reg'"
+        elif test "$reg" = "$cap"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: loader.trust.tpm.measure.pcr of $1 is the cap PCR ($cap)'"
+        elif ! printf '%s\n' "$list" | grep -qx '[0-9][0-9]*\(,[0-9][0-9]*\)*'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: loader.trust.tpm.code.pcrs of $1 is not a list of numbers and commas: $list'"
+        elif ! printf ',%s,\n' "$list" | grep -q ",$reg,"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: loader.trust.tpm.code.pcrs of $1 ($list) does not name the measure register $reg'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'code.pcrs of $1 ($list) names the measure register $reg'"
+        fi
+}
+
+#@help __stage_tpm_code_unlock_valid1
+# @command stage tpm code unlock valid <stage>
+# @summary The string baseline LOADER_TRUST_UNLOCK_SECRET of the stage is 64 hex characters (stage baseline prompt wrote it): a comment line, else an error line -- the object carries the same value, so unlock_act finds it met without a prompt
+# @group   provisioning
+# @internal
+# @see     stage tpm seal check role code
+#@end
+__stage_tpm_code_unlock_valid1() {
+        if awk '{ print $2 }' "$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_UNLOCK_SECRET" 2>/dev/null | sed -n 1p | grep -qx '[0-9a-f]\{64\}'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'unlock baseline of $1 has its form'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage tpm: $1 has no LOADER_TRUST_UNLOCK_SECRET of 64 hex characters (stage baseline prompt $1 LOADER_TRUST_UNLOCK_SECRET)'"
+        fi
+}
+
+#@help _stage_tpm_code_bank0
+# @command stage tpm code bank
+# @summary Act terminal: this boot published loader.trust.tpm.code.bank (64 hex: sha256 over the PCRs of the code's list, the measure register extended, not yet capped -- what PolicyPCR was held against); without it the script fails and names the cause: the loader of this boot had no code leaves, or the boot was silenced
+# @group   provisioning
+# @internal
+# @see     stage tpm seal check role code
+#@end
+_stage_tpm_code_bank0() {
+        cat <<EOF
+kenv -q loader.trust.tpm.code.bank 2>/dev/null | grep -qx '[0-9a-f]\{64\}' || { printf '# Error: %s\\n' 'stage tpm: this boot published no loader.trust.tpm.code.bank (boot the stage once with the code leaves; the first boot shows no code and asks the unlock passphrase)' >&2; exit 1; }
+EOF
+}
+
+#@help _stage_tpm_seal_read_role_code1
+# @command stage tpm seal read role code <stage>
+# @summary Act terminal: nothing to read -- the code object carries no auth value, it opens before the dialog of the boot (a note)
+# @group   provisioning
+# @internal
+# @see     stage tpm seal
+#@end
+_stage_tpm_seal_read_role_code1() {
+        emit_note "stage tpm seal '$1' code: no auth value to read, the PCRs alone open the object"
+}
+
+#@help _stage_tpm_policy_make_role_code1
+# @command stage tpm policy make role code <stage>
+# @summary Act terminal (root): a trial session -- tpm2_policypcr over loader.trust.tpm.code.pcrs with the bank of THIS boot as the PCR digest (kenv loader.trust.tpm.code.bank; the PCRs themselves are capped by now and no longer say it) -- the digest written to <workdir>/code.policy, the session flushed
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_TPM_WORKDIR  the RAM disk the contexts live on (default .ram under the database)
+# @see     stage tpm seal
+# @see     stage tpm probe
+#@end
+_stage_tpm_policy_make_role_code1() {
+        local d="$(ram_dir)" pcrs=""
+        pcrs=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.code.pcrs" 2>/dev/null)
+        emit_note "stage tpm policy '$1' code: PolicyPCR sha256:$pcrs against the bank of this boot -> $d/code.policy"
+        cat <<EOF
+export TPM2TOOLS_TCTI=device:/dev/tpm0
+cd '$d' || exit 1
+bank=\$(kenv -q loader.trust.tpm.code.bank) || exit 1
+tpm2_flushcontext --loaded-session
+tpm2_startauthsession --session=session.ctx || exit 1
+tpm2_policypcr --session=session.ctx --pcr-list='sha256:$pcrs' --policy=code.policy "\$bank" || exit 1
+tpm2_flushcontext session.ctx
+rm -P session.ctx
+EOF
+}
+
+#@help ___stage_tpm_seal_object_role_code2
+# @command stage tpm seal object role code <stage> <secret-file>
+# @summary The code's object in two acts: code.policy for this boot's bank (stage tpm policy make role code), then the object (stage tpm seal object code)
+# @group   provisioning
+# @internal
+# @see     stage tpm seal
+#@end
+___stage_tpm_seal_object_role_code2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm policy make role code '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm seal object code '$1' $(sq "$2")"
+}
+
+#@help _stage_tpm_seal_object_code2
+# @command stage tpm seal object code <stage> <secret-file>
+# @summary Act terminal (root): the sealed input assembled on the work directory -- the 32 bytes of the secret file, then the 32 bytes of the unlock baseline --, tpm2_create under the parent loader.trust.tpm.key.handle with code.policy and no auth value (fixedtpm|fixedparent|adminwithpolicy|noda), the old object under loader.trust.tpm.code.handle evicted, the new one loaded and persisted; the transient objects flushed after every step, the input and the pub/priv/ctx files wiped
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_TPM_WORKDIR  the RAM disk the contexts live on (default .ram under the database)
+# @see     stage tpm seal
+#@end
+_stage_tpm_seal_object_code2() {
+        local d="$(ram_dir)" parent="" h=""
+        parent=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.key.handle" 2>/dev/null)
+        h=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.code.handle" 2>/dev/null)
+        emit_note "stage tpm seal '$1' code: object $h under $parent, code.policy, no auth value"
+        cat <<EOF
+export TPM2TOOLS_TCTI=device:/dev/tpm0
+cd '$d' || exit 1
+umask 077
+unlock=\$(awk '{ print \$2 }' '$ELEBAKE_BASE/stage/$1/baselines/LOADER_TRUST_UNLOCK_SECRET' | sed -n 1p)
+{ dd if=$(sq "$2") bs=32 count=1 2>/dev/null; for pair in \$(printf '%s' "\$unlock" | sed 's/../& /g'); do printf "\\\\\$(printf '%03o' "0x\$pair")"; done; } > code.input
+[ "\$(wc -c < code.input | tr -d ' ')" = 64 ] || { rm -P code.input; printf '# Error: %s\\n' 'stage tpm seal: the sealed input is not 64 bytes' >&2; exit 1; }
+tpm2_flushcontext --transient-object
+tpm2_create --parent-context='$parent' --policy=code.policy --sealing-input=code.input --public=code.pub --private=code.priv --attributes='fixedtpm|fixedparent|adminwithpolicy|noda' || { rm -P code.input; exit 1; }
+rm -P code.input
+tpm2_getcap handles-persistent | grep -qi '$h' && tpm2_evictcontrol --hierarchy=o --object-context='$h' --auth="hex:\$(cat '$d/auth-hierarchy.hex')"
+tpm2_flushcontext --transient-object
+tpm2_load --parent-context='$parent' --public=code.pub --private=code.priv --key-context=code.ctx || exit 1
+tpm2_evictcontrol --hierarchy=o --object-context=code.ctx '$h' --auth="hex:\$(cat '$d/auth-hierarchy.hex')" || exit 1
+tpm2_flushcontext --transient-object
+rm -P code.pub code.priv code.ctx
+printf '# object %s sealed for code: it opens on a boot whose measurements are those of this one\\n' '$h'
+EOF
+}
+
+#@help ___stage_tpm_probe_role_code2
+# @command stage tpm probe role code <stage> <secret-file>
+# @summary The code's probe: the seal's prerequisites, then the comparison of the object's policy with this boot's bank and the digits of this half minute. The object itself cannot be opened here -- the measure register is capped once the loader is done, which is the point
+# @group   provisioning
+# @internal
+# @see     stage tpm probe
+#@end
+___stage_tpm_probe_role_code2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm seal check role code '$1' $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm policy make role code '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm probe policy code '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm probe digits $(sq "$2")"
+}
+
+#@help _stage_tpm_probe_policy_code1
+# @command stage tpm probe policy code <stage>
+# @summary Act terminal (root): tpm2_readpublic of loader.trust.tpm.code.handle, the object's authorization policy compared with <workdir>/code.policy (made for this boot's bank) -- prints 'policy-code-ok' (the next boot with these measurements shows the code) or 'policy-code-differs' (this boot's measurements are not the sealed ones: seal again once the boot is accepted) and fails
+# @group   provisioning
+# @internal
+# @env     ELEBAKE_TPM_WORKDIR  the RAM disk the contexts live on (default .ram under the database)
+# @see     stage tpm probe
+#@end
+_stage_tpm_probe_policy_code1() {
+        local d="$(ram_dir)" h=""
+        h=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.code.handle" 2>/dev/null)
+        emit_note "stage tpm probe '$1' code: the policy of $h against this boot's bank"
+        cat <<EOF
+export TPM2TOOLS_TCTI=device:/dev/tpm0
+cd '$d' || exit 1
+want=\$(hexdump -ve '1/1 "%02x"' code.policy)
+have=\$(tpm2_readpublic --object-context='$h' 2>/dev/null | sed -n 's/^authorization policy: *//p' | tr 'A-F' 'a-f')
+[ -n "\$have" ] || { printf '# Error: no object under %s\\n' '$h' >&2; exit 1; }
+[ "\$want" = "\$have" ] || { printf 'policy-code-differs\\n'; exit 1; }
+printf 'policy-code-ok\\n'
+EOF
+}
+
+#@help _stage_tpm_probe_digits1
+# @command stage tpm probe digits <secret-file>
+# @summary Act terminal: the time code of this half minute from the secret file, the way the loader computes it (RFC 6238: HMAC-SHA256 over the 8-byte count of 30 s steps since 1970 UTC, dynamic truncation, six digits) -- printed as 'code NNN NNN' to compare with the second device
+# @group   provisioning
+# @internal
+# @see     stage tpm probe
+#@end
+_stage_tpm_probe_digits1() {
+        cat <<EOF
+step=\$(printf '%016x' \$((\$(date -u +%s) / 30)))
+mac=\$(for pair in \$(printf '%s' "\$step" | sed 's/../& /g'); do printf "\\\\\$(printf '%03o' "0x\$pair")"; done | openssl dgst -sha256 -mac HMAC -macopt "hexkey:\$(hexdump -ve '1/1 "%02x"' $(sq "$1"))" -r | cut -c1-64)
+[ \${#mac} = 64 ] || { printf '# Error: %s\\n' 'stage tpm probe: no HMAC from openssl' >&2; exit 1; }
+off=\$((0x\$(printf '%s' "\$mac" | cut -c64) * 2 + 1))
+bin=\$(( (0x\$(printf '%s' "\$mac" | cut -c\$off-\$((off + 7))) & 0x7fffffff) % 1000000 ))
+printf 'code %s %s\\n' "\$(printf '%06d' "\$bin" | cut -c1-3)" "\$(printf '%06d' "\$bin" | cut -c4-6)"
+EOF
+}
+
+#@help ___stage_tpm_enroll2
+# @command stage tpm enroll <stage> <secret-file>
+# @summary Show what the second device needs to display the same code as the loader: the stage exists, the secret file holds 32 bytes; then the otpauth URI on the terminal (the secret in base32, SHA256, six digits, 30 s). The device must support SHA256 time codes. This line IS the secret: who reads it shows the code on any screen
+# @group   provisioning
+# @example elebake stage tpm enroll daily-v2 /tmp/ram/code.bin
+# @see     stage tpm seal
+# @see     stage tpm probe
+#@end
+___stage_tpm_enroll2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm secret readable $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm enroll show '$1' $(sq "$2")"
+}
+
+#@help _stage_tpm_enroll_show2
+# @command stage tpm enroll show <stage> <secret-file>
+# @summary Act terminal: the secret file as base32 (RFC 4648, no padding) inside otpauth://totp/elvboot:<stage>?secret=...&issuer=elvboot&algorithm=SHA256&digits=6&period=30, written to /dev/tty only -- never to a pipe or a log
+# @group   provisioning
+# @internal
+# @see     stage tpm enroll
+#@end
+_stage_tpm_enroll_show2() {
+        cat <<EOF
+{ : > /dev/tty; } 2>/dev/null || { printf '# Error: %s\\n' 'stage tpm enroll: needs a terminal to show the secret' >&2; exit 1; }
+hexdump -ve '1/1 "%02x\\n"' $(sq "$2") | awk -v stage='$1' 'BEGIN { a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; for (i = 0; i < 16; i++) h[sprintf("%x", i)] = i }
+{ v = h[substr(\$1, 1, 1)] * 16 + h[substr(\$1, 2, 1)]; acc = acc * 256 + v; bits += 8; while (bits >= 5) { bits -= 5; d = int(acc / 2 ^ bits); acc -= d * 2 ^ bits; s = s substr(a, d + 1, 1) } }
+END { if (bits > 0) s = s substr(a, acc * 2 ^ (5 - bits) + 1, 1); printf "otpauth://totp/elvboot:%s?secret=%s&issuer=elvboot&algorithm=SHA256&digits=6&period=30\\n", stage, s }' > /dev/tty
+EOF
+}
+
 #@help ___stage_tpm_clean0
 # @command stage tpm clean
 # @summary Wipe what the family left on the work directory: the auth hashes, contexts, policies, key files (rm -P, the RAM disk is unmounted by the owner); the work directory ready; then 'stage tpm wipe'
@@ -1117,11 +1358,11 @@ _stage_tpm_status_show1() {
         pin=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.duress.nv" 2>/dev/null)
         cnt=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.duress.count.nv" 2>/dev/null)
         sealed=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.duress.count.sealed" 2>/dev/null)
-        emit_note "stage $1 expects: key $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.key.handle" 2>/dev/null), objects $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.keyfile.handles" 2>/dev/null), pcrs $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.keyfile.pcrs" 2>/dev/null), counter ${nv:--}, halt ${halt:--}, duress index ${pin:--}, duress counter ${cnt:--} sealed ${sealed:--}"
+        emit_note "stage $1 expects: key $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.key.handle" 2>/dev/null), objects $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.keyfile.handles" 2>/dev/null), pcrs $(sed -n 1p "$ELEBAKE_BASE/stage/$1/kenv/loader.trust.tpm.keyfile.pcrs" 2>/dev/null), counter $(optional_get_or_else nv '-'), halt $(optional_get_or_else halt '-'), duress index $(optional_get_or_else pin '-'), duress counter $(optional_get_or_else cnt '-') sealed $(optional_get_or_else sealed '-')"
         printf '%s\n' "export TPM2TOOLS_TCTI=device:/dev/tpm0"
         printf '%s\n' "tpm2_getcap handles-persistent"
         test -n "$pin" && printf '%s\n' "if [ -s '$d/auth-hierarchy.hex' ]; then tpm2_nvread --hierarchy=o --auth=\"hex:\$(cat '$d/auth-hierarchy.hex')\" --size=8 '$pin' 2>/dev/null | hexdump -ve '1/1 \"%02x\"' | sed 's/^/# duress index $pin pinCount||pinLimit /; s/\$/\\n/' | tr -d '\\n'; echo; else echo '# duress index $pin: pinCount reads only with the owner password ($d/auth-hierarchy.hex, workflow tpm-seal)'; fi; tpm2_nvreadpublic '$pin' >/dev/null 2>&1 || echo '# duress index $pin not defined'"
-        test -n "$cnt" && printf '%s\n' "tpm2_nvread --hierarchy='$cnt' --size=8 '$cnt' 2>/dev/null | hexdump -ve '1/1 \"%02x\"' | sed 's/^/# duress counter $cnt /; s/\$/ (sealed ${sealed:--})\\n/' | tr -d '\\n'; echo; tpm2_nvreadpublic '$cnt' >/dev/null 2>&1 || echo '# duress counter $cnt not defined'"
+        test -n "$cnt" && printf '%s\n' "tpm2_nvread --hierarchy='$cnt' --size=8 '$cnt' 2>/dev/null | hexdump -ve '1/1 \"%02x\"' | sed 's/^/# duress counter $cnt /; s/\$/ (sealed $(optional_get_or_else sealed '-'))\\n/' | tr -d '\\n'; echo; tpm2_nvreadpublic '$cnt' >/dev/null 2>&1 || echo '# duress counter $cnt not defined'"
         test -n "$nv" && printf '%s\n' "tpm2_nvreadpublic '$nv' 2>/dev/null || echo '# counter $nv not defined'"
         test -n "$halt" && printf '%s\n' "tpm2_nvread '$halt' 2>/dev/null | hexdump -ve '1/1 \"%02x\"' | sed 's/^/# halt count 0x/; s/\$/\\n/' | tr -d '\\n'; echo; tpm2_nvreadpublic '$halt' >/dev/null 2>&1 || echo '# halt counter $halt not defined'"
         test -n "$anchor" && printf '%s\n' "tpm2_nvreadpublic '$anchor' >/dev/null 2>&1 && echo '# anchor $anchor defined' || echo '# anchor $anchor not defined'"

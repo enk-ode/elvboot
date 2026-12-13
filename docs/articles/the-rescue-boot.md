@@ -131,9 +131,11 @@ one card we know is present"). A rescue push moves the labels and the
 owner takes a new receipt; a push nobody made moves them too.
 
 And the whole card, `stage witness measure full`: the sha256 over the
-entire device, GPT, every partition, the free tail. The cards are grown
-to their end first (workflow `card-grow`) so there is no unallocated
-space to hide in. The loader never reads this one; the report and the
+witness's partition from end to end and the free tail of its disk. The
+cards are grown to their end first (workflow `card-grow`) so there is
+no unallocated space to hide in. The ESP and the boot pool partition
+are not in this digest -- the loader appends to the ESP at every boot
+-- and the partition table has its own receipt. The loader never reads this one; the report and the
 owner on suspicion do.
 
 ## What the card does not carry

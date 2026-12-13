@@ -398,7 +398,7 @@ ___stage_when_list_elvbootd2() {
 _catalog_title4() {
         local ref=""
         ref=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/checkout" 2>/dev/null)
-        printf '#\n# %s catalog of stage %s (checkout: %s), container %s: %s\n' "$3" "$1" "${ref:--}" "$2" "$4"
+        printf '#\n# %s catalog of stage %s (checkout: %s), container %s: %s\n' "$3" "$1" "$(optional_get_or_else ref '-')" "$2" "$4"
 }
 
 #@help _catalog_doc2
@@ -413,10 +413,10 @@ _catalog_doc2() {
         printf '%s\n' "awk -v n='$2' -f '$ELEBAKE_TEMPLATE_DIR/awk/catalog-doc.awk' '$1'"
 }
 
-#@help ___stage_dump_hooks1
-# @internal dump block (cat-pinned): hooks are never replayed -- one comment line says so
+#@help ___stage_dump_hooks2
+# @internal dump block (cat-pinned): hooks are never replayed -- one comment line says so; read from <stage>, written for the stage name <as>
 #@end
-___stage_dump_hooks1() {
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'hooks of $1 are generated: stage earlboot mk / stage elvbootd mk after restore'"
+___stage_dump_hooks2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'hooks of $2 are generated: stage earlboot mk / stage elvbootd mk after restore'"
 }
 

@@ -128,7 +128,9 @@ ___report_forensic1() {
 
 #@help _report_forensic_render1
 # @command report forensic render <stage>
-# @summary Act terminal (the owner): one line, template/report/forensic.sh with the database, the stage, the template directory, the elebake version line and the state directory -- part one of the forensic report, read from the database's records alone
+# @summary Act terminal (the owner): one line, template/report/forensic.sh with the database, the stage, the template directory, the elebake version line, the state directory and the kenv mask -- part one of the forensic report, read from the database's records alone. The script prints no secret: baselines named *_SECRET, *_DURESS, *_SALT, the leaves of the mask and the hashes of the sentinel answers show their length only
+# @secret  salts, answers and their hashes: read by the running script from the records, counted, not printed
+# @env     ELEBAKE_KENV_MASK     the leaves of loader.trust.<gate> that are secrets
 # @group   report
 # @internal
 # @env     ELEBAKE_STATE_DB      the state directory of the hooks (named in the subject)
@@ -141,7 +143,7 @@ _report_forensic_render1() {
         local commit=""
         commit=$(git -C "$ELEBAKE_LIBDIR" rev-parse --short HEAD 2>/dev/null)
         test -n "$commit" || commit=$(head -n1 "$ELEBAKE_LIBDIR/VERSION" 2>/dev/null)
-        printf 'sh %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/forensic.sh")" "$(sq "$ELEBAKE_BASE")" "$(sq "$1")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "elebake $ELEBAKE_FORMAT ${commit:-unknown}")" "$(sq "$ELEBAKE_STATE_DB")"
+        printf 'sh %s %s %s %s %s %s %s\n' "$(sq "$ELEBAKE_TEMPLATE_DIR/report/forensic.sh")" "$(sq "$ELEBAKE_BASE")" "$(sq "$1")" "$(sq "$ELEBAKE_TEMPLATE_DIR")" "$(sq "elebake $ELEBAKE_FORMAT $(optional_get_or_else commit 'unknown')")" "$(sq "$ELEBAKE_STATE_DB")" "$(sq "${ELEBAKE_KENV_MASK#-}")"
 }
 
 #@help ___report_sign2

@@ -10,12 +10,12 @@ tool printed.
 
 A sandbox for your own reading, which touches nothing real:
 
-    export ELEBAKE_ROOT=/tmp/elv ELEBAKE_BASE=/tmp/elv/sand
+    export ELEBAKE_ROOT=~/elv ELEBAKE_BASE=~/elv/sand
     ./elebake.sh bootstrap sand minimal
 
 `ELEBAKE_BASE` names the database of every later call. The examples
 write `elebake` for `./elebake.sh` with that variable set; their paths
-show the sandbox they ran in, `/tmp/elv-guide/sand`.
+show the sandbox they ran in, `/home/user/elv-guide/sand`.
 
 Contents: [1 Ten minutes](#1-ten-minutes-one-command-from-the-keyboard-to-the-effect) ·
 [2 Names](#2-words-become-a-function-name) ·
@@ -74,11 +74,11 @@ runs, but its end is shown instead of executed:
 
     $ elebake setintp openpgp_record cat
     $ elebake openpgp add m2 0123456789ABCDEF
-    mkdir -p '/tmp/elv-guide/sand/openpgp/m2'
-    chmod 0700 '/tmp/elv-guide/sand/openpgp/m2'
-    echo '0123456789ABCDEF' > '/tmp/elv-guide/sand/openpgp/m2/keyid'
-    echo '' > '/tmp/elv-guide/sand/openpgp/m2/gnupghome'
-    chmod 0600 '/tmp/elv-guide/sand/openpgp/m2/keyid' '/tmp/elv-guide/sand/openpgp/m2/gnupghome'
+    mkdir -p '/home/user/elv-guide/sand/openpgp/m2'
+    chmod 0700 '/home/user/elv-guide/sand/openpgp/m2'
+    echo '0123456789ABCDEF' > '/home/user/elv-guide/sand/openpgp/m2/keyid'
+    echo '' > '/home/user/elv-guide/sand/openpgp/m2/gnupghome'
+    chmod 0600 '/home/user/elv-guide/sand/openpgp/m2/keyid' '/home/user/elv-guide/sand/openpgp/m2/gnupghome'
     printf '# Registered openpgp key %s (gnupghome %s)\n' 'm2' 'default' >&2
     $ elebake unsetintp openpgp_record
 
@@ -200,12 +200,14 @@ The three classes side by side, all of `include/openpgp.sh`: the batch
 and the terminal at the end:
 
     _openpgp_record3() {
+            local home="$3"
+            test -n "$home" || home=default
             printf '%s\n' "$MODIFY_DIR_CREATE '$ELEBAKE_BASE/openpgp/$1'"
             printf '%s\n' "$MODIFY_FILE_PERMS 0700 '$ELEBAKE_BASE/openpgp/$1'"
             printf '%s\n' "echo '$2' > '$ELEBAKE_BASE/openpgp/$1/keyid'"
             printf '%s\n' "echo '$3' > '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
             printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$ELEBAKE_BASE/openpgp/$1/keyid' '$ELEBAKE_BASE/openpgp/$1/gnupghome'"
-            printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '${3:-default}' >&2"
+            printf '%s\n' "printf '# Registered openpgp key %s (gnupghome %s)\\n' '$1' '$home' >&2"
     }
 
 Terminals come in kinds, named by the first words of their `@summary`:
@@ -298,7 +300,7 @@ reads that text), combine the two exit codes.
   command has no effect:
 
       $ ELEBAKE_TERMINAL_INTERPRETER=sh elebake getenv ELEBAKE_TERMINAL_INTERPRETER
-      # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_TERMINAL_INTERPRETER (default)
+      # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_TERMINAL_INTERPRETER (default)
       cat
 
   From the process the tool takes the database (`ELEBAKE_BASE`) and what
@@ -318,7 +320,7 @@ reads that text), combine the two exit codes.
       "$ELEBAKE_CONTEXT_SCRIPT" gate add g1
       "$ELEBAKE_CONTEXT_SCRIPT" gate claim add g1 nope
       "$ELEBAKE_CONTEXT_SCRIPT" gate add g2
-      $ elebake batch /tmp/elv-guide/plan.txt
+      $ elebake batch /home/user/elv-guide/plan.txt
       # gate 'g1' created
       # Error: no such claim nope (claim add first)
       # failed: "$ELEBAKE_CONTEXT_SCRIPT" claim exists 'nope'
@@ -356,7 +358,7 @@ reads that text), combine the two exit codes.
   the working core pinned back to `0`:
 
       $ elebake getintp stage_tree_sync
-      # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_stage_tree_sync (default)
+      # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_stage_tree_sync (default)
       env ELEBAKE_BATCH_KEEP_GOING=1 sh -c 'tmp=$(mktemp "$ELEBAKE_BASE/.tmp/batch.XXXXXX"); chmod 0600 "$tmp"; cat > "$tmp"; exec "$ELEBAKE_CONTEXT_SCRIPT" batch "$tmp" true'
 
   (`test_batch_error_propagation`,
@@ -387,10 +389,10 @@ The interpreter of a call is found in this order (`lookup_interpreter`,
 is `openpgp_record`.
 
     $ elebake getintp openpgp_record
-    # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_openpgp_record (default)
+    # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_openpgp_record (default)
     sh
     $ elebake getintp openpgp_dump
-    # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_openpgp_dump (default)
+    # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_INTERPRETER_openpgp_dump (default)
     cat
     $ elebake getintp openpgp_add
     # Error: getenv: variable ELEBAKE_INTERPRETER_openpgp_add not found in any layer
@@ -470,11 +472,11 @@ The same command under each. The terminal at the end of the chain is
 terminal prints its shell under a `# -- <function> <words>` line,
 whatever its pin:
 
-    $ sh elebake-walkthrough.sh /tmp/elv-guide/sand gate claim insert strictwatch ve 1
+    $ sh elebake-walkthrough.sh /home/user/elv-guide/sand gate claim insert strictwatch ve 1
     # gate strictwatch exists
     # claim ve exists
     # -- _gate_claim_splice3 gate claim splice strictwatch ve 1
-    { test 0 -gt 0 && head -n 0 '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims'; printf '%s\n' 've'; tail -n +1 '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims'; } > '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims.new' && mv -f '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims.new' '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims'
+    { test 0 -gt 0 && head -n 0 '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims'; printf '%s\n' 've'; tail -n +1 '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims'; } > '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims.new' && mv -f '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims.new' '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims'
     printf '%s\n' '# gate '\''strictwatch'\'': claim '\''ve'\'' inserted at 1' >&2
 
 **Compile.** A terminal pinned to `sh` is written as a fragment in a
@@ -483,18 +485,18 @@ subshell. A check, a combinator whose one line is a `comment` or an
 the script asks it when it runs, after the fragments before it acted.
 The rest is expanded for the state the database has now:
 
-    $ sh elebake-compile.sh /tmp/elv-guide/sand gate claim insert strictwatch ve 1
+    $ sh elebake-compile.sh /home/user/elv-guide/sand gate claim insert strictwatch ve 1
     #!/bin/sh
     # compiled by elebake-compile.sh from: gate claim insert strictwatch ve 1
-    # database /tmp/elv-guide/sand, 2026-11-26T05:33:28Z
-    ELEBAKE_BASE='/tmp/elv-guide/sand'; export ELEBAKE_BASE
+    # database /home/user/elv-guide/sand, 2026-11-26T05:33:28Z
+    ELEBAKE_BASE='/home/user/elv-guide/sand'; export ELEBAKE_BASE
     ELV_SOURCED=1; ELV_LIBDIR='<checkout>'; . '<checkout>/elebake-binary.sh'          # main: the checks below ask the database when they run
     ELEBAKE_BATCH_KEEP_GOING=0
     main 'gate' 'exists' 'strictwatch' || exit 1
     main 'claim' 'exists' 've' || exit 1
     # -- _gate_claim_splice3 gate claim splice strictwatch ve 1
     (
-    { test 0 -gt 0 && head -n 0 '/tmp/elv-guide/sand/foundation/gates/strictwatch/claims'; ... ; } > '...claims.new' && mv -f '...claims.new' '...claims'
+    { test 0 -gt 0 && head -n 0 '/home/user/elv-guide/sand/foundation/gates/strictwatch/claims'; ... ; } > '...claims.new' && mv -f '...claims.new' '...claims'
     printf '%s\n' '# gate '\''strictwatch'\'': claim '\''ve'\'' inserted at 1' >&2
     ) || exit 1
 
@@ -506,7 +508,7 @@ The rest is expanded for the state the database has now:
 
 **Interpret.** The same result as `elebake.sh`, in one process:
 
-    $ sh elebake-binary.sh /tmp/elv-guide/sand gate claim insert strictwatch ve 1
+    $ sh elebake-binary.sh /home/user/elv-guide/sand gate claim insert strictwatch ve 1
     # gate 'strictwatch': claim 've' inserted at 1
 
   Measured in the sandbox: this call took 0.14 s, the same call through
@@ -543,7 +545,7 @@ documentation. Three layers, the first that has the file answers:
 | template | `template/environment/<VAR>` | the checkout or package |
 
     $ elebake help env TERMINAL_INTERPRETER
-    # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_TERMINAL_INTERPRETER (default)
+    # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_TERMINAL_INTERPRETER (default)
     ELEBAKE_TERMINAL_INTERPRETER = cat
 
     Default interpreter for terminal functions (single underscore prefix: _).
@@ -583,7 +585,7 @@ documentation. Three layers, the first that has the file answers:
       }
 
       $ elebake getenv ELEBAKE_CONTAINERS
-      # Source: /tmp/elv-guide/sand/.env/default/ELEBAKE_CONTAINERS (default)
+      # Source: /home/user/elv-guide/sand/.env/default/ELEBAKE_CONTAINERS (default)
       loader earlboot elvbootd
 
 - A variable no function reads is removed, with its file and its
@@ -609,7 +611,7 @@ text creates (a mountpoint after an import, a medium after a copy).
 
       __gate_claim_place3() {
               local n; n=$(grep -c "" "$ELEBAKE_BASE/foundation/gates/$1/claims" 2>/dev/null)
-              if line_pos_ok "$3" "${n:-0}"; then
+              if line_pos_ok "$3" "$(optional_get_or_else n '0')"; then
                       printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" gate claim splice '$1' '$2' '$3'"
               else
                       printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'gate claim insert: position $3 out of range (1..$((n + 1)))'"
@@ -977,7 +979,7 @@ file. The function this test reads, `include/openpgp.sh`:
                     printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" openpgp add '$(basename "$rec")' '$(head -n1 "$rec/keyid" 2>/dev/null)' $(rebase_db_path "$(head -n1 "$rec/gnupghome" 2>/dev/null)")"
                     backend_dump_extra_lines openpgp "$(basename "$rec")" keyid gnupghome
             done
-            test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to dump'"
+            test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no openpgp keys to dump'"
     }
 
 **The rules.**

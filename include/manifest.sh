@@ -71,7 +71,7 @@ __manifest_entries_hashable1() {
         if test -z "$bad" && test "$(grep -v "^#" "$1" 2>/dev/null | grep -c .)" -gt 0; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'every entry of $1 hashable'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "manifest: ${bad:-collection $1 lists nothing to hash}") '(collect and bundle must see the same database)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "manifest: $(optional_get_or_else bad "collection $1 lists nothing to hash")") '(collect and bundle must see the same database)'"
         fi
 }
 
@@ -158,7 +158,7 @@ ___manifest_match2() {
 __manifest_readable1() {
         local n=""
         n=$(grep -cE "^[^ ]+ (sha256|symlink)=" "$1" 2>/dev/null)
-        if test "${n:-0}" -gt 0; then
+        if test "$(optional_get_or_else n '0')" -gt 0; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'manifest $1 lists entries'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'manifest match: no such manifest, or it lists no entries: $1'"

@@ -15,9 +15,12 @@
 #                   class default), apply_command_alias
 #   environment     the three-layer cascade .env/local, .env/default,
 #                   template/environment (build_env_args*, env_resolve_file,
-#                   ensure_interpreter_var), run_env (the isolated
-#                   environment an interpreter runs in), the no-database
-#                   world of bootstrap (build_env_args_template)
+#                   environment_value, template_value), every variable of
+#                   it set (environment_complete), the re-exec of the first
+#                   process into it (environment_enter), run_env (the
+#                   isolated environment an interpreter runs in), the
+#                   no-database world of bootstrap (build_env_args_template,
+#                   bootstrap_env_args)
 #   execution       process_arguments (resolve, dispatch, interpret) as the
 #                   pipeline produce_with_exit | to_trace_file |
 #                   consume_with_exit | to_trace_file, traces and logs
@@ -43,17 +46,16 @@
 #                   process_arguments
 
 trace_log() {
-  if [ -z "${ELEBAKE_TRACE_FILE:-}" ]; then
+  if [ -z "$ELEBAKE_TRACE_FILE" ]; then
     return 0
   fi
 
-  local marker="${1:-|}"
-  local caller="${2:-unknown}"
-  shift 2 2>>"$LOG_FILE" || return 0  # Shift safely, return if not enough args
+  local marker="$1"
+  local caller="$2"
+  shift 2
   local message="$*"
 
-  # Get current depth (default to 0)
-  local depth="${ELEBAKE_TRACE_DEPTH:-0}"
+  local depth="$ELEBAKE_TRACE_DEPTH"
 
   # Build depth prefix ("> " repeated depth times)
   local depth_prefix=""
@@ -98,65 +100,161 @@ should_skip_env_value() {
 build_env_args_full() {
   # The layered store as one line of NAME='value' pairs: local first, then
   # default (a name seen in local wins); ELEBAKE_CACHE_ENV_ARGS and
-  # ELEBAKE_BASE never; empty values never. Per variable: the name by
-  # expansion, the first line by read, the quoting by sq -- basename,
-  # head -n1 and printf | sed were 1300 process starts for 321 variables
-  # (6.5 s on the old desktop), this is 42 ms.
-  if [ -n "${ELEBAKE_CACHE_ENV_ARGS:-}" ]; then
+  # ELEBAKE_BASE never. Every file is a set variable: a comment or blank
+  # first line in local hands on to default, and is the empty value where
+  # default has none or says the same. Without a database (no .env/default)
+  # the environment is the template's. Per variable: the name by expansion,
+  # the first line by read, the quoting by q -- no process.
+  if [ -n "$ELEBAKE_CACHE_ENV_ARGS" ]; then
     printf '%s\n' "$ELEBAKE_CACHE_ENV_ARGS"
     return 0
   fi
-  local env_base="$ELEBAKE_ENV_DIR" env_args="" seen_vars="" varfile varname value
+  if [ ! -d "$ELEBAKE_ENV_DIR/default" ]; then
+    build_env_args_template
+    return 0
+  fi
+  local env_base="$ELEBAKE_ENV_DIR" env_args="" seen_vars="" varfile varname V Q
   if [ -d "$env_base/local" ]; then
     for varfile in "$env_base/local"/*; do
       [ -f "$varfile" ] || continue
       varname=${varfile##*/}
       case "$varname" in *[!A-Za-z0-9_]*|ELEBAKE_CACHE_ENV_ARGS*) continue ;; esac
-      IFS= read -r value < "$varfile" || value=""
-      should_skip_env_value "$value" && continue
+      # the context is the call's, never the store's
+      case " $ELEBAKE_CONTEXT_VARIABLES " in *" $varname "*) continue ;; esac
+      [ ! -f "$env_base/default/$varname" ] || { IFS= read -r V < "$varfile" || true; ! should_skip_env_value "$V" || continue; }
+      environment_value "$varname"
       seen_vars="$seen_vars $varname "
-      env_args="$env_args $varname=$(sq "$value")"
+      q "$V"; env_args="$env_args $varname=$Q"
     done
   fi
-  if [ -d "$env_base/default" ]; then
-    for varfile in "$env_base/default"/*; do
-      [ -f "$varfile" ] || continue
-      varname=${varfile##*/}
-      case "$varname" in *[!A-Za-z0-9_]*|ELEBAKE_CACHE_ENV_ARGS*) continue ;; esac
-      if [ "$varname" = "ELEBAKE_BASE" ]; then
-        display_warning "ELEBAKE_BASE found in .env files but will be ignored (must be set via environment)" >&2
-        continue
-      fi
-      case "$seen_vars" in *" $varname "*) continue ;; esac
-      IFS= read -r value < "$varfile" || value=""
-      should_skip_env_value "$value" && continue
-      env_args="$env_args $varname=$(sq "$value")"
-    done
-  fi
+  for varfile in "$env_base/default"/*; do
+    [ -f "$varfile" ] || continue
+    varname=${varfile##*/}
+    case "$varname" in *[!A-Za-z0-9_]*|ELEBAKE_CACHE_ENV_ARGS*) continue ;; esac
+    if [ "$varname" = "ELEBAKE_BASE" ]; then
+      # plain: the first process of a call reads this before any setting
+      printf '%s\n' "Warning: ELEBAKE_BASE found in .env files but will be ignored (must be set via environment)" >&2
+      continue
+    fi
+    case " $ELEBAKE_CONTEXT_VARIABLES " in *" $varname "*) continue ;; esac
+    case "$seen_vars" in *" $varname "*) continue ;; esac
+    environment_value "$varname"
+    q "$V"; env_args="$env_args $varname=$Q"
+  done
   printf '%s\n' "$env_args"
+}
+
+# environment_value <NAME> -- the value the database carries for NAME: the
+# first line of .env/local/<NAME>, a comment or blank line there handing on
+# to .env/default/<NAME>; a comment or blank line there is the empty value.
+# Every variable the database carries is set; empty is a value. The value is
+# left in V (as q leaves Q): no process per variable.
+environment_value() {
+  local file
+  for file in "$ELEBAKE_ENV_DIR/local/$1" "$ELEBAKE_ENV_DIR/default/$1"; do
+    [ -f "$file" ] || continue
+    V=""
+    IFS= read -r V < "$file" || true
+    should_skip_env_value "$V" || return 0
+  done
+  V=""
+}
+
+# template_value <NAME> -- the value the template declares for NAME: the
+# first line of template/environment/<NAME>; a comment or blank line is the
+# empty value. A name the template does not declare stops the program. The
+# value is left in V.
+template_value() {
+  local file="$ELEBAKE_TEMPLATE_DIR/environment/$1"
+  [ -f "$file" ] || variable_alarm "$1" "The template declares no such variable: $file"
+  V=""
+  IFS= read -r V < "$file" || true
+  ! should_skip_env_value "$V" || V=""
 }
 
 # build_env_args_template -- the SHIPPED baseline as env args: every variable
 # template/environment/ELEBAKE_* provides (first line; profiles and the
-# cache excluded). Before a database exists this IS the environment: the
-# third layer of the cascade (local, default, template) read directly, so
+# cache excluded), each one set -- a comment or blank first line is the
+# empty value. Before a database exists this IS the environment: the third
+# layer of the cascade (local, default, template) read directly, so
 # bootstrap and its children see the same pins a bootstrapped database
 # installs, and no line needs an environment prefix.
 build_env_args_template() {
-  # the shipped baseline (template/environment) as NAME='value' pairs --
-  # what a command sees before any database exists; same mechanics as
-  # build_env_args_full
-  local varfile varname value env_args=""
+  local varfile varname env_args="" V Q
   for varfile in "$ELEBAKE_TEMPLATE_DIR/environment"/ELEBAKE_* "$ELEBAKE_TEMPLATE_DIR/environment/PATH"; do
     [ -f "$varfile" ] || continue
     varname=${varfile##*/}
     case "$varname" in *[!A-Za-z0-9_]*|ELEBAKE_CACHE_ENV_ARGS*) continue ;; esac
-    case "$varname" in ELEBAKE_PROFILE_*|ELEBAKE_CACHE_ENV_ARGS|ELEBAKE_BASE) continue ;; esac
-    IFS= read -r value < "$varfile" || value=""
-    should_skip_env_value "$value" && continue
-    env_args="$env_args $varname=$(sq "$value")"
+    case "$varname" in ELEBAKE_PROFILE_*) continue ;; esac
+    case " $ELEBAKE_CONTEXT_VARIABLES " in *" $varname "*) continue ;; esac
+    template_value "$varname"
+    q "$V"; env_args="$env_args $varname=$Q"
   done
   printf '%s\n' "$env_args"
+}
+
+# bootstrap_env_args -- the environment a bootstrap runs in, itself and every
+# call below it: the shipped baseline, a PATH for file operations (the
+# template's own PATH, later in the line, holds against it) and sh -e as
+# the interpreter of the bootstrap batch.
+bootstrap_env_args() {
+  printf '%s\n' "PATH='/bin:/usr/bin:/usr/local/bin' $(build_env_args_template) ELEBAKE_INTERPRETER_bootstrap='sh -e'"
+}
+
+# environment_complete <command words> -- a database carries every variable
+# its profile names (the marker .env/default/ELEBAKE_PROFILE_<NAME>), and so
+# does its environment cache, where it has one. A database that does not
+# stops the call here, by name, before any code reads the variable. An
+# interpreter pin (ELEBAKE_INTERPRETER_<fn>) is not held to this: a pin is
+# asked for, never read -- a function without one runs under the
+# interpreter of its type. The commands that work without a database and the ones that bring a database
+# to the template ('environment init <profile>', which also builds the
+# cache anew) are not held up.
+environment_complete() {
+  local default="$ELEBAKE_ENV_DIR/default" cache="$ELEBAKE_ENV_DIR/local/ELEBAKE_CACHE_ENV_ARGS" marker names name command="" line=""
+  [ -d "$default" ] || return 0
+  [ $# -eq 0 ] || command=$1
+  case " $COMMANDS_WITHOUT_DATABASE env " in *" $command "*) return 0 ;; esac
+  [ ! -f "$cache" ] || IFS= read -r line < "$cache" || true
+  for marker in "$default"/ELEBAKE_PROFILE_*; do
+    [ -f "$marker" ] || continue
+    IFS= read -r names < "$marker" || true
+    for name in $names; do
+      case "$name" in ELEBAKE_INTERPRETER_*) continue ;; esac
+      [ -f "$default/$name" ] || [ -f "$ELEBAKE_ENV_DIR/local/$name" ] ||
+        variable_alarm "$name" "The database $ELEBAKE_BASE does not carry it, and its profile ${marker##*/} names it. '$ELEBAKE_CONTEXT_TOOL environment init <profile>' brings the database to the template."
+      [ ! -f "$cache" ] || case " $line" in *" $name="*) ;; *)
+        variable_alarm "$name" "The environment cache of the database $ELEBAKE_BASE does not carry it (a cache written before empty values counted as set). '$ELEBAKE_CONTEXT_TOOL environment init <profile>' builds it anew." ;;
+      esac
+    done
+  done
+}
+
+# environment_enter <command words> -- the first process of a call: the
+# settings (the database's, complete for its profile, or the template's
+# where there is no database), then the re-exec into them with the whole
+# context. Never returns.
+environment_enter() {
+  local env_args
+  # A trace file named by the caller without a directory lies under BASE/.trace/
+  case "$ELEBAKE_TRACE_FILE" in
+    ''|/*) ;;
+    *) ELEBAKE_TRACE_FILE="$ELEBAKE_BASE/.trace/$ELEBAKE_TRACE_FILE" ;;
+  esac
+
+  environment_complete "$@"
+  env_args=$(build_env_args)
+
+  # Cache env args for performance (avoid rebuilding in subprocesses)
+  if [ -z "$ELEBAKE_CACHE_ENV_ARGS" ]; then
+    ELEBAKE_CACHE_ENV_ARGS="$env_args"
+  fi
+
+  # The context comes AFTER $env_args: ELEBAKE_BASE of the caller holds
+  # against a file of that name in .env. The process that runs main is
+  # told its base, as every child is (run_env).
+  ELEBAKE_CONTEXT_BOOTSTRAPPED=1
+  eval "exec env - $env_args $(context_arguments) \"\$ELEBAKE_CONTEXT_SCRIPT\" \"\$@\""
 }
 
 build_env_args() {
@@ -194,7 +292,7 @@ run_env() {
 
   # Build or reuse cached environment variable arguments (performance optimization)
   local env_args
-  if [ -n "${ELEBAKE_CACHE_ENV_ARGS:-}" ]; then
+  if [ -n "$ELEBAKE_CACHE_ENV_ARGS" ]; then
     env_args="$ELEBAKE_CACHE_ENV_ARGS"
   else
     env_args=$(build_env_args)
@@ -202,78 +300,17 @@ run_env() {
     ELEBAKE_CACHE_ENV_ARGS="$env_args"
   fi
 
-  local script_path="$ELEBAKE_CONTEXT_SCRIPT"
-
-  # Build passthrough variables (context, cache, trace) - simple list for easy extension
-  local passthrough=""
-
-  # Add bootstrap marker to context (indicates environment loaded from .env files)
-  passthrough="$passthrough ELEBAKE_CONTEXT_BOOTSTRAPPED=1"
-
-  # Add cache (performance - reuse env_args in child processes)
-  if [ -n "${ELEBAKE_CACHE_ENV_ARGS:-}" ]; then
-    passthrough="$passthrough ELEBAKE_CACHE_ENV_ARGS=\"\$ELEBAKE_CACHE_ENV_ARGS\""
-  fi
-
-  # Add trace file (debugging context)
-  if [ -n "${ELEBAKE_TRACE_FILE:-}" ]; then
-    passthrough="$passthrough ELEBAKE_TRACE_FILE=\"\$ELEBAKE_TRACE_FILE\""
-  fi
-
-  # Add log file (debugging infrastructure - stderr redirection)
-  if [ -n "${LOG_FILE:-}" ]; then
-    passthrough="$passthrough LOG_FILE=\"\$LOG_FILE\""
-  fi
-
-  # Add trace depth (subprocess nesting level)
-  if [ -n "${ELEBAKE_TRACE_DEPTH:-}" ]; then
-    passthrough="$passthrough ELEBAKE_TRACE_DEPTH=\"\$ELEBAKE_TRACE_DEPTH\""
-  fi
-
-  # Add exit code bits (exit code accumulation through call tree)
-  # Always pass through since it's initialized at startup
-  passthrough="$passthrough ELEBAKE_CONTEXT_EXIT_BITS=\"\$ELEBAKE_CONTEXT_EXIT_BITS\""
-
-  # Add command (interpreter context)
-  if [ -n "${ELEBAKE_CONTEXT_COMMAND:-}" ]; then
-    passthrough="$passthrough ELEBAKE_CONTEXT_COMMAND=\"\$ELEBAKE_CONTEXT_COMMAND\""
-  fi
-
-  # Add resolved function call (dispatch context)
-  if [ -n "${ELEBAKE_CONTEXT_CALL:-}" ]; then
-    passthrough="$passthrough ELEBAKE_CONTEXT_CALL=\"\$ELEBAKE_CONTEXT_CALL\""
-  fi
-
-  # Add display mode (inspect context override for plain-text diagnostics)
-  if [ -n "${ELEBAKE_DISPLAY_ANSI:-}" ]; then
-    passthrough="$passthrough ELEBAKE_DISPLAY_ANSI=\"\$ELEBAKE_DISPLAY_ANSI\""
-  fi
-
-  if [ -n "${TERM:-}" ]; then
-    passthrough="$passthrough TERM=\"\$TERM\""	# pinentry of the owner's attest
-  fi
-
-  # Get current depth for logging (default to 0)
-  local current_depth="${ELEBAKE_TRACE_DEPTH:-0}"
-  # Calculate next depth for subprocess
-  local next_depth=$((current_depth + 1))
+  local next_depth=$((ELEBAKE_TRACE_DEPTH + 1))
 
   # Execute external command in isolated environment
   trace_log ">" "run_env" "External command: $*"
-  # Update passthrough to include incremented depth for subprocess
-  local subprocess_passthrough="$passthrough ELEBAKE_TRACE_DEPTH=$next_depth"
 
-  # Build optional runtime variables (from parent environment, not .env files)
-  local runtime_vars=""
-  if [ -n "${ELEBAKE_BATCH_KEEP_GOING:-}" ]; then
-    runtime_vars="$runtime_vars ELEBAKE_BATCH_KEEP_GOING=\"$ELEBAKE_BATCH_KEEP_GOING\""
-  fi
-
-  # PATH for the isolated command environment. The "$PATH" below is only a
-  # fallback: if PATH is set in .env it appears later in $env_args and wins
-  # (env applies the last assignment of a duplicate var). ELEBAKE_PATH is
-  # NOT consulted here - it is baked only into generated command scripts.
-  eval "env - PATH=\"$PATH\" $env_args $subprocess_passthrough $runtime_vars ELEBAKE_CONTEXT_SCRIPT=\"\$script_path\" ELEBAKE_BASE=\"\$ELEBAKE_BASE\" \"\$@\""
+  # The isolated environment: the settings, then the whole context (the
+  # caller's ELEBAKE_BASE holds against a file of that name in .env), the
+  # mark that it is built, the base named for the child, the depth of the
+  # child, and the display mode of this process. PATH is a setting: the
+  # database's, or the template's.
+  eval "env - $env_args $(context_arguments) ELEBAKE_CONTEXT_BOOTSTRAPPED=1 ELEBAKE_TRACE_DEPTH=$next_depth ELEBAKE_DISPLAY_ANSI=\"\$ELEBAKE_DISPLAY_ANSI\" \"\$@\""
   local exit_code=$?
   trace_log "<" "run_env" "External command completed (exit: $exit_code)"
 
@@ -293,7 +330,7 @@ run_env() {
 _unknown_command1() {
   local cmd
   cmd=$(printf '%s' "$1" | tr '_' ' ')
-  if [ "${ELEBAKE_DISPLAY_ANSI:-0}" != "0" ]; then
+  if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
     echo "printf \"# \\033[1;31mError:\\033[0m unknown command: %s\\n\" \"$cmd\" >&2"
   else
     echo "printf \"# Error: unknown command: %s\\n\" \"$cmd\" >&2"
@@ -352,10 +389,10 @@ q() {
 # sourced yet. Words that no function name can carry (a quote, a slash,
 # a dot) end a level before the table is asked.
 resolve_call() {
-  local functions="${1:-}" n k name arity cand pfx w i fns
+  local functions="$1" n k name arity cand pfx w i fns
   shift
   n=$#
-  if [ -z "$functions" ] || [ -z "${1:-}" ]; then
+  if [ -z "$functions" ] || [ $# -eq 0 ] || [ -z "$1" ]; then
     CALL="_help0"
     return 0
   fi
@@ -369,7 +406,7 @@ resolve_call() {
     done
     case "$name" in
       *[!A-Za-z0-9_]*) fns="" ;;
-      *) eval "fns=\${ANCHOR_STEM_${name}:-}" ;;
+      *) fns=""; ! variable_is_set "ANCHOR_STEM_${name}" || eval "fns=\$ANCHOR_STEM_${name}" ;;
     esac
     if [ -n "$fns" ]; then
       arity=$((n - k))
@@ -403,11 +440,12 @@ to_function_call() {
 
 to_function_call_scan() {
   # First argument is the function list (mandatory)
-  local functions="${1:-}"
+  local functions="$1"
   shift
 
-  local curr="${1:-}"
-  local next="${2:-}"
+  local curr="" next=""
+  [ $# -lt 1 ] || curr=$1
+  [ $# -lt 2 ] || next=$2
 
   # Command words may use hyphens (e.g. `stage sign key`), but shell function and
   # variable names cannot. Normalize the command token to underscores for
@@ -524,7 +562,8 @@ to_function_call_scan() {
 
 env_resolve_file() {
   local var_name="$1"
-  local location="${2:-}"
+  local location=""
+  [ $# -lt 2 ] || location=$2
   local base="$ELEBAKE_BASE"
   local local_file="$base/.env/local/$var_name"
   local default_file="$base/.env/default/$var_name"
@@ -567,7 +606,7 @@ install_layout() {
   printf '%s\n' "$layout" | while IFS=: read -r rel mode rest; do
     [ -n "$rel" ] || continue
     printf '%s\n' "$MODIFY_DIR_CREATE '$base/$rel'"
-    printf '%s\n' "$MODIFY_FILE_PERMS ${mode:-0700} '$base/$rel'"
+    printf '%s\n' "$MODIFY_FILE_PERMS $(optional_get_or_else mode 0700) '$base/$rel'"
   done
 }
 
@@ -586,8 +625,9 @@ is_pseudo_backend() {
 
 resolve_item() {
   local dir="$1"
-  local name="${2:-}"
-  local strict="${3:-}"
+  local name="" strict=""
+  [ $# -lt 2 ] || name=$2
+  [ $# -lt 3 ] || strict=$3
   local abs="$ELEBAKE_BASE/$dir"
 
   # Explicit name: it must exist, and never falls through to default/random.
@@ -681,14 +721,17 @@ dispatch() {
 # arity-specific pin ELEBAKE_INTERPRETER_<name><arity>, then the family pin
 # ELEBAKE_INTERPRETER_<name>, then the class default -- by expansion
 pin_of() {
-  local m=${1#___} env_args
+  local m=${1#___} env_args pin
   m=${m#__}; m=${m#_}
   case "$1" in _*) ;; *) error "Function name without underscore prefix: $1 (check function naming convention)" ;; esac
-  env_args=$( [ ! -d "$ELEBAKE_BASE/.env" ] || unset ELEBAKE_CACHE_ENV_ARGS; build_env_args )
+  env_args=$( [ ! -d "$ELEBAKE_BASE/.env" ] || ELEBAKE_CACHE_ENV_ARGS=""; build_env_args )
   PIN=$(
     eval "$env_args"
-    eval "PIN=\${ELEBAKE_INTERPRETER_${m}:-}"
-    [ -n "$PIN" ] || eval "PIN=\${ELEBAKE_INTERPRETER_${m%[0-9]}:-}"
+    PIN=""
+    for pin in "ELEBAKE_INTERPRETER_${m}" "ELEBAKE_INTERPRETER_${m%[0-9]}"; do
+      ! variable_is_set "$pin" || eval "PIN=\$$pin"
+      [ -z "$PIN" ] || break
+    done
     [ -n "$PIN" ] || case "$1" in
       ___*) PIN=$ELEBAKE_BATCH_COMBINATOR_INTERPRETER ;;
       __*)  PIN=$ELEBAKE_COMBINATOR_INTERPRETER ;;
@@ -700,11 +743,79 @@ pin_of() {
 
 # dump_signature_status <dump> [<gnupghome>] -- gpg's status lines for <dump>.asc
 dump_signature_status() {
-  if test -n "${2:-}"; then
-    GNUPGHOME="$2" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}"
+  if test $# -ge 2 && test -n "$2"; then
+    GNUPGHOME="$2" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE"
   else
-    gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}"
+    gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE"
   fi
+}
+
+# secret_baseline <MACRO> -- the macro names a secret: a clear text, a hash
+# or a salt. The one place that says so; the name carries it (LOADER_TRUST_*
+# _SECRET, _DURESS, _SALT). A secret never is a word of a command line and
+# never part of the text a function prints: it travels as the path of a file.
+secret_baseline() {
+  case "$1" in *_SECRET|*_DURESS|*_SALT) return 0 ;; esac
+  return 1
+}
+
+# secret_name <basename> -- the name of a kept secret: letters, digits,
+# _ . -, no leading dot. The one place that says so.
+secret_name() {
+  test -n "$1" && test "${1#.}" = "$1" && test "${1%%*[!A-Za-z0-9_.-]*}" = "$1"
+}
+
+# secret_read <basename> -- ONE line of stdin becomes .tmp/secret/.incoming
+# of the database (directory 0700, file 0600); nothing read leaves it empty.
+# A name that is none reads nothing: stdin stays untouched and no line is
+# left behind. On a terminal the echo is off while the line is typed. The
+# one place where the generator reads a secret, and it writes inside .tmp
+# only: 'secret add' calls it, 'secret place' gives the line its name.
+secret_read() {
+  local line="" dir="$ELEBAKE_BASE/.tmp/secret"
+  mkdir -p "$dir" && chmod 0700 "$dir" || return 1
+  rm -f "$dir/.incoming"
+  secret_name "$1" || return 0
+  if [ -t 0 ]; then
+    printf 'Secret (hidden): ' >&2
+    trap 'stty echo' INT TERM
+    stty -echo
+    IFS= read -r line || :
+    stty echo
+    trap - INT TERM
+    printf '\n' >&2
+  else
+    IFS= read -r line || :
+  fi
+  ( umask 077; : > "$dir/.incoming"; test -z "$line" || printf '%s\n' "$line" > "$dir/.incoming" )
+  unset line
+}
+
+# secret_kenv <key> -- the kenv key names a secret: its leaf is one of
+# ELEBAKE_KENV_MASK (the leaves earlboot takes out of the kenv once read:
+# salts, answers). Same rule as secret_baseline: by path only.
+secret_kenv() {
+  local leaf
+  for leaf in ${ELEBAKE_KENV_MASK#-}; do
+    case "$1" in loader.trust.*."$leaf") return 0 ;; esac
+  done
+  return 1
+}
+
+# secret_expectation <expectation> -- the expectation record holds a secret:
+# the hash of a sentinel answer, sha256(salt+word). The one place that says
+# so; the record carries it: its type word is 'secret' ('secret <label>
+# <hash>', where a public one says string, byte, macro or key). Only the
+# type word is read here. Same rule as secret_baseline: by path only.
+secret_expectation() {
+  test "$(sed -n '1s/ .*//p' "$ELEBAKE_BASE/foundation/expectations/$1" 2>/dev/null)" = secret
+}
+
+# expectation_mark <expectation> -- the placeholder a render function prints
+# where the value of a secret expectation belongs; 'stage secrets fill'
+# replaces it in the rendered file from the record, inside a running script.
+expectation_mark() {
+  printf '@elebake-expectation:%s@' "$1"
 }
 
 # ram_dir -- the RAM disk of the database: ELEBAKE_TPM_WORKDIR, absolute or
@@ -734,7 +845,7 @@ COLOR_CYAN='\033[1;36m'     # Commands/examples
 COLOR_GRAY='\033[2m'        # Debug/log
 
 display() {
-  local level="${1:-plain}"
+  local level="$1"
   shift
   local message="$*"
   local color=""
@@ -770,7 +881,7 @@ display() {
 
   # Output with or without color
   # Note: %b interprets backslash escapes in color codes (\033 -> ESC)
-  if [ "${ELEBAKE_DISPLAY_ANSI:-0}" = "1" ] && [ -n "$color" ]; then
+  if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ] && [ -n "$color" ]; then
     printf '%b%s%s%b\n' "$color" "$prefix" "$message" "$COLOR_RESET" >&2
   else
     printf "%s%s\n" "$prefix" "$message" >&2
@@ -795,7 +906,7 @@ error() {
 generate_error() {
   local first=true
 
-  if [ "${ELEBAKE_DISPLAY_ANSI:-0}" != "0" ]; then
+  if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
     # Color version
     for line in "$@"; do
       if $first; then
@@ -878,7 +989,7 @@ exit_signal_number() {
 # batch runner or a batch combinator (its exit code is a batch pointer),
 # else 0. No process; context_call_is_batch prints it.
 context_call_batch() {
-	case "${ELEBAKE_CONTEXT_CALL:-}" in
+	case "$ELEBAKE_CONTEXT_CALL" in
 		_batch2*|___*) CONTEXT_IS_BATCH=1 ;;
 		*) CONTEXT_IS_BATCH=0 ;;
 	esac
@@ -891,7 +1002,8 @@ context_call_is_batch() {
 }
 
 check_batch_success() {
-	local exit_code="$1" is_batch="${2:-0}"
+	local exit_code="$1" is_batch=0
+	[ $# -lt 2 ] || is_batch=$2
 
 	# Exit 0: Success
 	if [ "$exit_code" -eq 0 ]; then
@@ -954,7 +1066,7 @@ produce_with_exit() {
 
 	# Use recursive helper to check if execution succeeded (the dispatch's
 	# return is a batch pointer only when the dispatched function is the runner)
-	if ! check_batch_success "$dispatch_exit" "${producer_is_batch:-0}"; then
+	if ! check_batch_success "$dispatch_exit" "$producer_is_batch"; then
 		# Failure path: show captured output, report on stderr.
 		# The failure already propagates out-of-band via the producer exit
 		# channel (combine_exit_codes), so no error script is injected into
@@ -981,7 +1093,7 @@ to_trace_file() {
 	local context="$2"
 	local message="$3"
 
-	if [ -n "${ELEBAKE_TRACE_FILE:-}" ]; then
+	if [ -n "$ELEBAKE_TRACE_FILE" ]; then
 		# Capture stdin to temp file first
 		local temp_data=$(mktemp "$ELEBAKE_BASE/.tmp/trace-data.XXXXXX")
 		cat > "$temp_data"
@@ -1049,7 +1161,8 @@ batch_id_take() {
 
 	if [ -f "$counter_file" ]; then
 		read -r batch_id < "$counter_file" 2>>"$LOG_FILE" || batch_id=0
-		batch_id=$(( ${batch_id:-0} % 64 ))
+		[ -n "$batch_id" ] || batch_id=0
+		batch_id=$(( batch_id % 64 ))
 	fi
 
 	# Calculate next position (circular)
@@ -1089,7 +1202,9 @@ combine_exit_codes() {
 	local init_bits="$1"
 	local producer_exit="$2"
 	local consumer_exit="$3"
-	local producer_is_batch="${4:-0}" consumer_is_batch="${5:-0}"
+	local producer_is_batch=0 consumer_is_batch=0
+	[ $# -lt 4 ] || producer_is_batch=$4
+	[ $# -lt 5 ] || consumer_is_batch=$5
 
 	# Trace entry point with all parameters
 	trace_log "|" "combine_exit_codes" "ENTRY: init_bits='$init_bits' producer_exit='$producer_exit' consumer_exit='$consumer_exit'"
@@ -1267,7 +1382,7 @@ _fail2() {
   local message="$2"
 
   # Output error message to stderr
-  if [ "${ELEBAKE_DISPLAY_ANSI:-0}" != "0" ]; then
+  if [ "$ELEBAKE_DISPLAY_ANSI" = "1" ]; then
     echo "printf \"# \\033[1;31mError:\\033[0m %s\\n\" \"$message\" >&2"
   else
     echo "printf \"# Error: %s\\n\" \"$message\" >&2"
@@ -1299,86 +1414,6 @@ _log3() {
   echo "printf \"# %s\\n\" \"$1\""
   echo "printf \"# %s\\n\" \"$2\""
   echo "printf \"# %s\\n\" \"$3\""
-}
-
-environment_sanity_check() {
-  local errors=""
-  local warnings=""
-
-  # Check ELEBAKE_BASE is set
-  if [ -z "${ELEBAKE_BASE:-}" ]; then
-    warnings="${warnings}WARNING: ELEBAKE_BASE is not set\n"
-  elif [ ! -d "${ELEBAKE_BASE}" ]; then
-    errors="${errors}ERROR: ELEBAKE_BASE directory does not exist: ${ELEBAKE_BASE}\n"
-  fi
-
-  # Check all interpreter variables are set (required for proper operation)
-  if [ -z "${ELEBAKE_COMBINATOR_INTERPRETER:-}" ]; then
-    errors="${errors}ERROR: ELEBAKE_COMBINATOR_INTERPRETER is not set\n"
-  fi
-
-  if [ -z "${ELEBAKE_TERMINAL_INTERPRETER:-}" ]; then
-    errors="${errors}ERROR: ELEBAKE_TERMINAL_INTERPRETER is not set\n"
-  fi
-
-  if [ -z "${ELEBAKE_BATCH_COMBINATOR_INTERPRETER:-}" ]; then
-    errors="${errors}ERROR: ELEBAKE_BATCH_COMBINATOR_INTERPRETER is not set\n"
-  fi
-
-  # Print warnings if any
-  if [ -n "${warnings}" ]; then
-    printf "%b" "${warnings}" >&2
-  fi
-
-  # Print errors and exit if any
-  if [ -n "${errors}" ]; then
-    printf "%b" "${errors}" >&2
-    exit 1
-  fi
-}
-
-ensure_interpreter_var() {
-  local var_name="$1"
-
-  # Skip if variable already present in env_args
-  if echo "$env_args" | grep -q "$var_name"; then
-    return 0
-  fi
-
-  # Use ELEBAKE_TEMPLATE_DIR (already set as bootstrap variable)
-  # Read default value from template (first line)
-  local template_file="$ELEBAKE_TEMPLATE_DIR/environment/$var_name"
-  local default_value
-
-  if [ -f "$template_file" ]; then
-    default_value=$(head -n 1 "$template_file")
-  else
-    # Fallback if template doesn't exist (should never happen in normal operation)
-    echo "# Warning: Template not found: $template_file" >&2
-    case "$var_name" in
-      ELEBAKE_TERMINAL_INTERPRETER)
-        default_value="cat"
-        ;;
-      ELEBAKE_COMBINATOR_INTERPRETER)
-        default_value='xargs sh -c '"'"'eval exec "$0" "$@"'"'"' --'
-        ;;
-      ELEBAKE_BATCH_COMBINATOR_INTERPRETER)
-        # Note: $MODIFY_FILE_PERMS expands now; other $ vars are escaped for later execution
-        default_value="sh -c 'tmp=\$(mktemp \"\$ELEBAKE_BASE/.tmp/batch.XXXXXX\"); $MODIFY_FILE_PERMS 0600 \"\$tmp\"; cat > \"\$tmp\"; \"\$ELEBAKE_CONTEXT_SCRIPT\" batch \"\$tmp\" true'"
-        ;;
-      *)
-        echo "# Error: Unknown interpreter variable: $var_name" >&2
-        return 1
-        ;;
-    esac
-  fi
-
-  # Escape single quotes in value for safe inclusion in env_args
-  # Replace each ' with '\'' (close quote, escaped quote, open quote)
-  local escaped_value
-  escaped_value=$(printf '%s' "$default_value" | sed "s/'/'\\\\''/g")
-
-  env_args="$env_args $var_name='$escaped_value'"
 }
 
 #-----------------------------------------------------------------------------
@@ -1455,9 +1490,9 @@ process_arguments() {
   # Setup automatic logging and tracing (if retention configured)
   # Note: func_name already extracted above for module loading
 
-  # Check retention settings (default: LOG=1 day, TRACE=1 day)
-  local log_retention=${ELEBAKE_RETENTION_DAYS_LOG:-1}
-  local trace_retention=${ELEBAKE_RETENTION_DAYS_TRACE:-1}
+  # Retention settings, as the environment carries them
+  local log_retention=$ELEBAKE_RETENTION_DAYS_LOG
+  local trace_retention=$ELEBAKE_RETENTION_DAYS_TRACE
 
   # Generate timestamp components
   local log_date=$(date +%Y-%m-%d)
@@ -1493,7 +1528,7 @@ process_arguments() {
 
   # Setup LOG_FILE (if not already set and retention > 0)
   # Treat /dev/null as "not set" since it's the default value
-  if { [ -z "${LOG_FILE:-}" ] || [ "$LOG_FILE" = "/dev/null" ]; } && [ "$log_retention" -gt 0 ]; then
+  if { [ -z "$LOG_FILE" ] || [ "$LOG_FILE" = "/dev/null" ]; } && [ "$log_retention" -gt 0 ]; then
     # Only use real log file if directory exists and is writable (graceful degradation)
     if [ -d "$log_base/.log/$log_date" ] && [ -w "$log_base/.log/$log_date" ]; then
       export LOG_FILE="$log_base/.log/$log_date/${log_timestamp}_${func_name}.log"
@@ -1506,22 +1541,22 @@ process_arguments() {
   fi
 
   # Setup TRACE_FILE automatically based on retention setting
-  # If user hasn't explicitly set ELEBAKE_TRACE_FILE, create it in database's .log/ directory
-  if [ -z "${ELEBAKE_TRACE_FILE:-}" ] && [ "$trace_retention" -gt 0 ]; then
+  # If the caller named no ELEBAKE_TRACE_FILE, create it in database's .log/ directory
+  if [ -z "$ELEBAKE_TRACE_FILE" ] && [ "$trace_retention" -gt 0 ]; then
     # Only use real trace file if directory exists and is writable (graceful degradation)
     if [ -d "$log_base/.log/$log_date" ] && [ -w "$log_base/.log/$log_date" ]; then
       export ELEBAKE_TRACE_FILE="$log_base/.log/$log_date/${log_timestamp}_${func_name}.trace"
     else
-      unset ELEBAKE_TRACE_FILE
+      ELEBAKE_TRACE_FILE=""
     fi
   elif [ "$trace_retention" -eq 0 ]; then
-    # Trace disabled - unset the variable
-    unset ELEBAKE_TRACE_FILE
+    # Trace disabled: the empty value says "no trace"
+    ELEBAKE_TRACE_FILE=""
   fi
 
   # Execute pipeline with optional tracing
-  # If ELEBAKE_TRACE_FILE is set, capture intermediate output via tee
-  if [ -n "${ELEBAKE_TRACE_FILE:-}" ]; then
+  # If ELEBAKE_TRACE_FILE names a file, capture intermediate output via tee
+  if [ -n "$ELEBAKE_TRACE_FILE" ]; then
     # Validate trace file path to prevent creating files with bare PIDs
     # Path must contain a slash (absolute or relative) or start with a dot
     case "$ELEBAKE_TRACE_FILE" in
@@ -1537,11 +1572,11 @@ process_arguments() {
     esac
   fi
 
-  # Read inherited EXIT_BITS from environment (default: 0 for top level)
-  local init_bits="${ELEBAKE_CONTEXT_EXIT_BITS:-0}"
+  # Inherited EXIT_BITS (0 at the top level)
+  local init_bits="$ELEBAKE_CONTEXT_EXIT_BITS"
 
   # If ELEBAKE_TRACE_FILE is still set after validation, capture intermediate output via tee
-  if [ -n "${ELEBAKE_TRACE_FILE:-}" ]; then
+  if [ -n "$ELEBAKE_TRACE_FILE" ]; then
     trace_log "|" "process_arguments" "provided arguments '$*' resolve to function call: '$resolved_call'"
     trace_log "|" "process_arguments" "inherited EXIT_BITS: $init_bits"
 
@@ -1656,10 +1691,12 @@ main() {
 
   # Capture original command for interpreter context
   ELEBAKE_CONTEXT_COMMAND="$*"
+  local first="" func_name=""
+  [ $# -eq 0 ] || first=$1
 
   # Trace: Initial command invocation
   trace_log "=" "main" "=========================================="
-  [ -z "${ELEBAKE_TRACE_FILE:-}" ] || trace_log "|" "main" "Session started: $(date '+%Y-%m-%d %H:%M:%S')"
+  [ -z "$ELEBAKE_TRACE_FILE" ] || trace_log "|" "main" "Session started: $(date '+%Y-%m-%d %H:%M:%S')"
   trace_log "|" "main" "Command: elebake.sh $*"
 
   #---------------------------------------------------------------------------
@@ -1671,7 +1708,7 @@ main() {
   #
   # These commands handle their own environment setup and exit early.
   #
-  if [ "${1:-}" = "bootstrap" ]; then
+  if [ "$first" = "bootstrap" ]; then
     # Bootstrap command: Configure environment before dispatch
     # Bootstrap runs BEFORE database exists, so we must provide complete
     # environment via CACHE_ENV_ARGS (no .env files available yet)
@@ -1685,13 +1722,13 @@ main() {
     # bootstrap scaffold, bootstrap init, bootstrap link -- start with the
     # same word but are ordinary no-database commands: they go through
     # process_arguments like every other line (Part 2 admits them).
-    local func_name="${resolved_call%% *}"
+    func_name="${resolved_call%% *}"
     case "$func_name" in
       ___bootstrap2|__bootstrap1) ;;
       *) func_name="" ;;
     esac
   fi
-  if [ -n "${func_name:-}" ]; then
+  if [ -n "$func_name" ]; then
     # Dynamic module loading: deterministic function-to-module lookup
     # Bootstrap bypasses process_arguments(), so we must load module manually
     for mapping in $FUNCTION_MODULES; do
@@ -1715,13 +1752,16 @@ main() {
     # line 'bootstrap name valid' records the same rule), the directory
     # made 0700 (what 'bootstrap scaffold' ensures again). Neither TMPDIR
     # nor /tmp: an implicit default, and a foreign directory.
-    { test -n "${2:-}" && test "${2#*/}" = "$2" && test "$2" != db; } || error "bootstrap: <name> is a plain database name -- no slash, not db: ${2:-(missing)} (e.g. production)"
-    ELEBAKE_BASE="$ELEBAKE_ROOT/$2"
+    local name=""
+    [ $# -lt 2 ] || name=$2
+    { test -n "$name" && test "${name#*/}" = "$name" && test "$name" != db; } || error "bootstrap: <name> is a plain database name -- no slash, not db: $(optional_get_or_else name '(missing)') (e.g. production)"
+    ELEBAKE_BASE="$ELEBAKE_ROOT/$name"
+    ELEBAKE_ENV_DIR="$ELEBAKE_BASE/.env"
     if [ ! -d "$ELEBAKE_BASE" ]; then
       $MODIFY_DIR_CREATE "$ELEBAKE_BASE" && $MODIFY_FILE_PERMS 0700 "$ELEBAKE_BASE"
     fi
-    export LOG_FILE="${LOG_FILE:-/dev/null}"
-    export ELEBAKE_CACHE_ENV_ARGS="PATH='/bin:/usr/bin:/usr/local/bin' $(build_env_args_template) ELEBAKE_INTERPRETER_bootstrap='sh -e'"
+    export LOG_FILE
+    export ELEBAKE_CACHE_ENV_ARGS="$(bootstrap_env_args)"
 
     # Evaluate CACHE_ENV_ARGS to make variables available for lookup_interpreter
     eval "export $ELEBAKE_CACHE_ENV_ARGS"
@@ -1742,12 +1782,6 @@ main() {
   # Part 2: Environment checks (required for all normal commands)
   #---------------------------------------------------------------------------
 
-  # Emit warning if ELEBAKE_BASE was not explicitly set
-  if [ -z "$ELEBAKE_BASE_EXPLICIT" ]; then
-    echo "# Warning: ELEBAKE_BASE not set, using default: $ELEBAKE_BASE" >&2
-    echo "#          Set ELEBAKE_BASE=/path/to/db to suppress this warning." >&2
-  fi
-
   # Allow certain commands without database (defined in COMMANDS_WITHOUT_DATABASE)
   # These commands can run before database initialization (e.g., help, bootstrap).
   # ONLY when no database exists: with a database present every command --
@@ -1765,24 +1799,22 @@ main() {
         # init) bind their own ELEBAKE_BASE.
         if [ "$cmd" = "help" ]; then
           ELEBAKE_BASE="$ELEBAKE_ROOT"
+          ELEBAKE_ENV_DIR="$ELEBAKE_BASE/.env"
         fi
         # complete before any database: the same scratch as help (keyed on
         # the first word -- the words being completed may be 'help' or
         # 'bootstrap' themselves); it then offers the command words only.
-        if [ "${1:-}" = "complete" ]; then
+        if [ "$first" = "complete" ]; then
           ELEBAKE_BASE="$ELEBAKE_ROOT"
+          ELEBAKE_ENV_DIR="$ELEBAKE_BASE/.env"
         fi
 
-        # No .env layer yet: the environment is the shipped baseline
-        # (template/environment) -- the children of bootstrap's init land
-        # here and see the same pins a bootstrapped database installs
-        # the shipped baseline first, what the parent handed down after (its
-        # values win: env applies the last assignment of a duplicate)
-        env_args="$(build_env_args_template) ${ELEBAKE_CACHE_ENV_ARGS:-}"
-        ensure_interpreter_var "ELEBAKE_TERMINAL_INTERPRETER"
-        ensure_interpreter_var "ELEBAKE_COMBINATOR_INTERPRETER"
-        ensure_interpreter_var "ELEBAKE_BATCH_COMBINATOR_INTERPRETER"
-        eval "export $env_args"
+        # No .env layer yet: the environment is the one this process was
+        # started in -- the shipped baseline (template/environment), with
+        # what a parent handed down after it (its values win: the children
+        # of bootstrap's init land here and see the same pins a
+        # bootstrapped database installs).
+        eval "export $ELEBAKE_CACHE_ENV_ARGS"
 
         local exit_code
         process_arguments "$@"
@@ -1832,7 +1864,7 @@ main() {
   # complete emits words for the shell, never commands: its cat pin holds on
   # a database that predates template/environment/ELEBAKE_INTERPRETER_complete
   # (no environment init yet) and when the terminal interpreter is sh.
-  if [ "${1:-}" = "complete" ] && [ -z "${ELEBAKE_INTERPRETER_complete:-}" ]; then
+  if [ "$first" = "complete" ] && ! { variable_is_set ELEBAKE_INTERPRETER_complete && [ -n "$ELEBAKE_INTERPRETER_complete" ]; }; then
     ELEBAKE_INTERPRETER_complete=cat; export ELEBAKE_INTERPRETER_complete
   fi
   local exit_code

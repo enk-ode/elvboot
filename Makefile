@@ -172,7 +172,7 @@ RUNNER?=	process
 install: docs/elebake.8 docs/elvboot.8
 	@mkdir -p ${DESTDIR}${BINDIR} ${DESTDIR}${MANDIR}8
 .if ${RUNNER} == binary
-	@printf '#!/bin/sh\n# elebake wrapper (make install RUNNER=binary from %s)\n# one process for every command; before the database has its\n# environment cache (bootstrap, help without a database) the process runner\nbase=$${ELEBAKE_BASE:-$$HOME/.elebake/db}\nif [ -s "$$base/.env/local/ELEBAKE_CACHE_ENV_ARGS" ]; then\n\texec /bin/sh %s/elebake-binary.sh "$$base" "$$@"\nfi\nexec /bin/sh %s/elebake.sh "$$@"\n' \
+	@printf '#!/bin/sh\n# elebake wrapper (make install RUNNER=binary from %s)\n# one process for every command; before the database has its\n# environment cache (bootstrap, help without a database) the process runner\nif [ "$${ELEBAKE_BASE+set}" = set ] && [ -n "$$ELEBAKE_BASE" ]; then base=$$ELEBAKE_BASE; else base=$$HOME/.elebake/db; fi\nif [ -s "$$base/.env/local/ELEBAKE_CACHE_ENV_ARGS" ]; then\n\texec /bin/sh %s/elebake-binary.sh "$$base" "$$@"\nfi\nexec /bin/sh %s/elebake.sh "$$@"\n' \
 	    '${.CURDIR}' '${.CURDIR}' '${.CURDIR}' > ${WRAPPER}.tmp
 .else
 	@printf '#!/bin/sh\n# elebake wrapper (make install from %s)\nexec /bin/sh %s/elebake.sh "$$@"\n' \

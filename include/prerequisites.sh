@@ -28,5 +28,5 @@ ___prerequisites_verify0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" ${d##*/} prerequisites"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no signing backend registered'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no signing backend registered'"
 }

@@ -1,0 +1,3 @@
+cat
+# Text terminal: one site.mk line of a known list (LOADER_TRUST_<KIND>_KNOWN); cat so stage site mk collects it.
+# @see ELEBAKE_INTERPRETER_stage_inventory_set_line

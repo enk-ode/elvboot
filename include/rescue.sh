@@ -527,37 +527,37 @@ ___stage_rescue_show1() {
         :
 }
 
-#@help ___stage_dump_rescue1
-# @command stage dump rescue <stage>
+#@help ___stage_dump_rescue2
+# @command stage dump rescue <stage> <as>
 # @summary Dump block: the rescue description replayed -- dataset, pool, package and keyfile add, one source add per tool, one patch add per patch, one user record per user (the record as it was read, not read again on the target), one tools, config, local and transient add per line, one card add per medium; the repository, snapshots and what a card received are built or observed and stay out; a stage without a description emits nothing and succeeds
 # @group   provisioning
 # @internal
 # @see     stage dump
 # @see     stage rescue show
 #@end
-___stage_dump_rescue1() {
+___stage_dump_rescue2() {
         local r="" f=""
         for r in dataset pool package keyfile; do
-                test -s "$ELEBAKE_BASE/stage/$1/rescue/$r" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue $r add '$1' '$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/$r")'"
+                test -s "$ELEBAKE_BASE/stage/$1/rescue/$r" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue $r add '$2' '$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/$r")'"
         done
         for f in "$ELEBAKE_BASE/stage/$1"/rescue/sources/*; do
-                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue source add '$1' '${f##*/}' '$(sed -n 1p "$f")'"
+                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue source add '$2' '${f##*/}' '$(sed -n 1p "$f")'"
         done
         for f in "$ELEBAKE_BASE/stage/$1"/rescue/users/*; do
-                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue user record '$1' '${f##*/}' '$(sed -n 1p "$f")'"
+                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue user record '$2' '${f##*/}' '$(sed -n 1p "$f")'"
         done
         for r in tools config local transient; do
                 grep . "$ELEBAKE_BASE/stage/$1/rescue/$r" 2>/dev/null | while read -r f; do
-                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue $r add '$1' '$f'"
+                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue $r add '$2' '$f'"
                 done
         done
         for f in "$ELEBAKE_BASE/stage/$1"/rescue/cards/*; do
-                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card add '$1' '${f##*/}' '$(sed -n 1p "$f")'"
+                test -f "$f" && printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card add '$2' '${f##*/}' '$(sed -n 1p "$f")'"
         done
         for f in "$ELEBAKE_BASE/stage/$1"/rescue/patches/*; do
                 test -f "$f" || continue
                 r=$(sed -n 1p "$f")
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue patch add '$1' '${f##*/}' '${r#*:}' '${r%%:*}'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue patch add '$2' '${f##*/}' '${r#*:}' '${r%%:*}'"
         done
         :
 }
@@ -759,6 +759,70 @@ _stage_rescue_snapshot_take2() {
         printf '%s\n' "zfs snapshot -r '$ds@$2' || exit 1"
 }
 
+#@help ___stage_rescue_snapshot_drop2
+# @command stage rescue snapshot drop <stage> <snapshot>
+# @completion snapshot none
+# @summary Destroy an old snapshot of the rescue root on the machine (<dataset>@<snapshot>, recursive): the stage exists, the dataset is recorded, the snapshot is free (stage rescue snapshot free: not the recorded one, not the receipt of a card); then 'stage rescue snapshot destroy'. The cards follow at their next push: the stream is received with -F, which takes from a card what the machine no longer has -- the room an increment needs
+# @group   deploy
+# @example elebake stage rescue snapshot drop daily-v1 daily-v1-20261018T121728Z
+# @see     stage rescue snapshot
+# @see     stage rescue show
+# @see     stage rescue push
+#@end
+___stage_rescue_snapshot_drop2() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' dataset"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue snapshot free '$1' $(sq "$2")"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue snapshot destroy '$1' $(sq "$2")"
+}
+
+#@help __stage_rescue_snapshot_free2
+# @command stage rescue snapshot free <stage> <snapshot>
+# @completion snapshot none
+# @summary The snapshot may go: its name is a snapshot name (letters, digits, '.', '_', ':', '-'), it is not the stage's recorded snapshot (the next push sends it) and no card's receipt names it (the increment for that card starts from it): a comment line, else an error line
+# @group   deploy
+# @internal
+# @see     stage rescue snapshot drop
+#@end
+__stage_rescue_snapshot_free2() {
+        local f=""
+        case "$2" in
+                ''|*[!A-Za-z0-9._:-]*)
+                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage rescue snapshot drop: the snapshot is named by letters, digits and . _ : - (the part after the @; stage rescue show $1 names the recorded ones)'"
+                        return 0 ;;
+        esac
+        if test "$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/snapshot" 2>/dev/null)" = "$2"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage rescue snapshot drop: $2 is the recorded snapshot of $1, the one the next push sends'"
+                return 0
+        fi
+        for f in "$ELEBAKE_BASE/stage/$1"/rescue/media/*; do
+                test -f "$f" || continue
+                if test "$(sed -n 1p "$f")" = "$2"; then
+                        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage rescue snapshot drop: $2 is the receipt of card ${f##*/}, its next increment starts from it'"
+                        return 0
+                fi
+        done
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'rescue snapshot $2 of $1 is neither the recorded one nor a receipt'"
+}
+
+#@help _stage_rescue_snapshot_destroy2
+# @command stage rescue snapshot destroy <stage> <snapshot>
+# @completion snapshot none
+# @summary Act terminal (root): the snapshot exists and is not the youngest of the dataset (an error line each); then zfs destroy -r <dataset>@<snapshot> and the snapshots that are left
+# @group   deploy
+# @internal
+# @see     stage rescue snapshot drop
+#@end
+_stage_rescue_snapshot_destroy2() {
+        local ds=""
+        ds=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/dataset" 2>/dev/null)
+        emit_note "stage rescue snapshot drop '$1': $ds@$2 (recursive)"
+        printf '%s\n' "zfs list -H -t snapshot -o name '$ds@$2' >/dev/null 2>&1 || { printf '# Error: no snapshot %s\\n' '$ds@$2' >&2; exit 1; }"
+        printf '%s\n' "test \"\$(zfs list -H -t snapshot -d 1 -o name -s creation '$ds' | tail -1)\" != '$ds@$2' || { printf '# Error: %s is the youngest snapshot of %s and stays\\n' '$ds@$2' '$ds' >&2; exit 1; }"
+        printf '%s\n' "zfs destroy -r '$ds@$2' || exit 1"
+        printf '%s\n' "zfs list -H -t snapshot -d 1 -o name,used,creation -s creation '$ds'"
+}
+
 #@help ___stage_rescue_baseline1
 # @command stage rescue baseline <stage>
 # @summary Take the baseline of the rescue root -- the manifest of its tree (every file and symlink, LC_ALL=C sorted, 'path sha256=hash' / 'path symlink=target', the format of the boot manifest) signed with the pinned attest key, into stage/<stage>/rescue/baseline/MANIFEST(.asc): the stage exists, the root is mounted, the key is pinned; then 'stage rescue baseline write' as root (the tree holds root-only files) and 'attest' as the owner. Close the root and take the snapshot right after: the snapshot and this manifest are one image, 'stage rescue verify' checks a card against it
@@ -769,7 +833,7 @@ _stage_rescue_snapshot_take2() {
 # @see     stage rescue verify
 #@end
 ___stage_rescue_baseline1() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}"
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue dataset mounted '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" archive key pinned"
@@ -818,6 +882,7 @@ __stage_rescue_baseline_present1() {
 ___stage_rescue_passphrase1() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" ram open"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage tpm workdir ready"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue passphrase read '$1'"
 }
 
@@ -951,7 +1016,7 @@ _stage_rescue_card_zero_write2() {
         emit_note "stage rescue card zero '$1' medium '$2': every sector of /dev/$part.eli read, the ones without a valid HMAC written with zeros (minutes; the kernel logs each of them once more while they are found)"
         printf '%s\n' "! zpool list -H -o name '$pool' >/dev/null 2>&1 || { printf '# Error: pool %s is imported (stage rescue card close <stage> <medium> first: a pool that writes its labels races the fill)\\n' '$pool' >&2; exit 1; }"
         printf '%s\n' "geli status '$part.eli' >/dev/null 2>&1 || geli attach -j '$d/auth-rescue.txt' -k '$key' '/dev/$part' || exit 1"
-        printf '%s\n' "set -- \$(diskinfo '/dev/$part.eli'); size=\"\$2\"; sectors=\"\$4\"; test \"\${size:-0}\" -gt 0 && test \"\${sectors:-0}\" -gt 0 && test \$((1048576 % size)) -eq 0 || { printf '# Error: diskinfo of %s names no sector size that divides a megabyte and no sector count\\n' '/dev/$part.eli' >&2; exit 1; }"
+        printf '%s\n' "set -- \$(diskinfo '/dev/$part.eli'); size=\"\$2\"; sectors=\"\$4\"; test -n \"\$size\" && test \"\$size\" -gt 0 && test -n \"\$sectors\" && test \"\$sectors\" -gt 0 && test \$((1048576 % size)) -eq 0 || { printf '# Error: diskinfo of %s names no sector size that divides a megabyte and no sector count\\n' '/dev/$part.eli' >&2; exit 1; }"
         printf '%s\n' "per=\$((1048576 / size)); megabyte=0; written=0"
         printf '%s\n' "while [ \$((megabyte * per)) -lt \"\$sectors\" ]; do"
         printf '%s\n' "  if ! dd if='/dev/$part.eli' of=/dev/null bs=1048576 skip=\"\$megabyte\" count=1 2>/dev/null; then"
@@ -1143,13 +1208,13 @@ _stage_rescue_card_check2() {
         pool=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/pool" 2>/dev/null)
         snap=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/snapshot" 2>/dev/null)
         emit_note "stage rescue verify '$1' medium '$2': GUID of $pool/ROOT/${ds##*/}@$snap against $ds@$snap"
-        printf '%s\n' "a=\$(zfs get -H -o value guid '$pool/ROOT/${ds##*/}@$snap') && b=\$(zfs get -H -o value guid '$ds@$snap') && [ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ] && printf '# rescue on medium %s: %s verified (guid %s)\\n' '$2' '$snap' \"\$a\" >&2 || { printf '# Error: rescue on medium %s does not hold %s (guid %s vs %s)\\n' '$2' '$snap' \"\${a:-none}\" \"\${b:-none}\" >&2; exit 1; }"
+        printf '%s\n' "a=\$(zfs get -H -o value guid '$pool/ROOT/${ds##*/}@$snap') && b=\$(zfs get -H -o value guid '$ds@$snap') && [ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ] && printf '# rescue on medium %s: %s verified (guid %s)\\n' '$2' '$snap' \"\$a\" >&2 || { [ -n \"\$a\" ] || a=none; [ \"\${b+set}\" = set ] && [ -n \"\$b\" ] || b=none; printf '# Error: rescue on medium %s does not hold %s (guid %s vs %s)\\n' '$2' '$snap' \"\$a\" \"\$b\" >&2; exit 1; }"
         printf '%s\n' "[ \"\$(zfs get -H -o value readonly '$pool/ROOT/${ds##*/}')\" = on ] && printf '# rescue on medium %s: root read-only\\n' '$2' >&2 || { printf '# Error: rescue on medium %s: the root is writable (readonly=off) -- not the image that was pushed\\n' '$2' >&2; exit 1; }"
 }
 
 #@help ___stage_rescue_verify2
 # @command stage rescue verify <stage> <medium>
-# @summary Check a card against the baseline without sending, three questions: does the card hold the recorded snapshot (GUID) with a read-only root, is the baseline manifest signed by the pinned key, and is the tree on the card exactly the baseline (every entry present and unchanged, nothing beyond it) -- the stage exists, the snapshot is recorded, the baseline is there and verified, the card opens, the root is mounted read-only, the tree is checked, the root is unmounted, the card closes. Anything found is an error naming it
+# @summary Check a card against the baseline without sending, three questions: does the card hold the recorded snapshot (GUID) with a read-only root, is the baseline manifest signed by the pinned key, and is the tree on the card exactly the baseline (every entry present and unchanged, nothing beyond it) -- the stage exists, the snapshot is recorded, the baseline is there and verified, the card opens, the tree is checked (stage rescue tree check mounts the root read-only and unmounts it at every way out), the card closes. Anything found is an error naming it
 # @group   deploy
 # @env     ELEBAKE_TPM_WORKDIR  the RAM disk the passphrase file lives on (default .ram under the database)
 # @env     ELEBAKE_ARCHIVE_ATTEST_KEY  the pinned attest key: the baseline signature is checked against it
@@ -1158,58 +1223,35 @@ _stage_rescue_card_check2() {
 # @see     stage rescue baseline
 #@end
 ___stage_rescue_verify2() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}"
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue value set '$1' snapshot"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue baseline present '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" attest verify '$ELEBAKE_BASE/stage/$1/rescue/baseline/MANIFEST' '$key'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card open '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card check '$1' '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card mount '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue tree check '$1' '$2'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card umount '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage rescue card close '$1' '$2'"
-}
-#@help _stage_rescue_card_mount2
-# @command stage rescue card mount <stage> <medium>
-# @summary Act terminal (root): mount -t zfs -o ro of <pool>/ROOT/<name> on <root>/mnt/<stage>-rescue-<medium>/root -- the card's tree, readable, untouched
-# @group   deploy
-# @internal
-# @see     stage rescue verify
-#@end
-_stage_rescue_card_mount2() {
-        local ds="" pool="" alt="$ELEBAKE_ROOT/mnt/$1-rescue-$2/root"
-        ds=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/dataset" 2>/dev/null)
-        pool=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/pool" 2>/dev/null)
-        emit_note "stage rescue verify '$1' medium '$2': $pool/ROOT/${ds##*/} mounted read-only on $alt"
-        printf '%s\n' "$MODIFY_DIR_CREATE '$alt'"
-        printf '%s\n' "mount -t zfs -o ro '$pool/ROOT/${ds##*/}' '$alt' || exit 1"
-}
-#@help _stage_rescue_card_umount2
-# @command stage rescue card umount <stage> <medium>
-# @summary Act terminal (root): umount of the card's tree mounted by 'stage rescue card mount'
-# @group   deploy
-# @internal
-# @see     stage rescue verify
-#@end
-_stage_rescue_card_umount2() {
-        local alt="$ELEBAKE_ROOT/mnt/$1-rescue-$2/root"
-        emit_note "stage rescue verify '$1' medium '$2': $alt unmounted"
-        printf '%s\n' "umount '$alt' || exit 1"
 }
 #@help _stage_rescue_tree_check2
 # @command stage rescue tree check <stage> <medium>
-# @summary Act terminal (root): the mounted card tree against the baseline manifest -- every entry present and unchanged (MISSING, CHANGED, MISSING SYMLINK, RETARGETED), and no file or symlink on the card the manifest does not list (UNLISTED); the findings on stderr, any finding exits 1; the count line otherwise. Minutes for a full root
+# @summary Act terminal (root): <pool>/ROOT/<name> mounted read-only on <root>/mnt/<stage>-rescue-<medium>/root (mount -t zfs -o ro: the card's tree, readable, untouched) and unmounted again at every way out of the script (trap on EXIT; INT, TERM and HUP end it through the same trap); in between the card tree against the baseline manifest -- every entry present and unchanged (MISSING, CHANGED, MISSING SYMLINK, RETARGETED), and no file or symlink on the card the manifest does not list (UNLISTED); the findings on stderr, any finding exits 1; the count line otherwise. Minutes for a full root
 # @group   deploy
 # @internal
 # @see     stage rescue verify
 #@end
 _stage_rescue_tree_check2() {
-        local alt="$ELEBAKE_ROOT/mnt/$1-rescue-$2/root" m="$ELEBAKE_BASE/stage/$1/rescue/baseline/MANIFEST"
-        emit_note "stage rescue verify '$1' medium '$2': the tree on $alt against the baseline ($(grep -c . "$m" 2>/dev/null) entries)"
+        local alt="$ELEBAKE_ROOT/mnt/$1-rescue-$2/root" m="$ELEBAKE_BASE/stage/$1/rescue/baseline/MANIFEST" ds="" pool=""
+        ds=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/dataset" 2>/dev/null)
+        pool=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/pool" 2>/dev/null)
+        emit_note "stage rescue verify '$1' medium '$2': $pool/ROOT/${ds##*/} read-only on $alt, the tree against the baseline ($(grep -c . "$m" 2>/dev/null) entries), unmounted at the end"
+        printf '%s\n' "$MODIFY_DIR_CREATE '$alt'"
+        printf '%s\n' "mount -t zfs -o ro '$pool/ROOT/${ds##*/}' '$alt' || exit 1"
+        printf '%s\n' "trap 'cd /; umount '\\''$alt'\\'' || printf '\\''# Error: %s stays mounted (umount)\\n'\\'' '\\''$alt'\\'' >&2' EXIT"
+        printf '%s\n' "trap 'exit 1' INT TERM HUP"
         # POSIX sh for the root interpreter: no process substitution; the path list of the manifest goes to a temp file for comm
         printf '%s\n' "cd '$alt' || exit 1"
-        printf '%s\n' "t=\$(mktemp) || exit 1"
+        printf '%s\n' "t=\$(mktemp '$ELEBAKE_BASE/.tmp/scratch.XXXXXX') || exit 1"
         printf '%s\n' "sed -E 's/ (sha256|symlink)=[^ ]*\$//' '$m' | LC_ALL=C sort > \"\$t\""
         printf '%s\n' "f=\$( { while IFS= read -r l; do p=\${l% *}; v=\${l##* }; case \"\$v\" in symlink=*) if [ ! -L \"\$p\" ]; then echo \"MISSING SYMLINK \$p\"; elif [ \"\$(readlink \"\$p\")\" != \"\${v#symlink=}\" ]; then echo \"RETARGETED \$p\"; fi;; sha256=*) if [ ! -f \"\$p\" ]; then echo \"MISSING \$p\"; elif [ \"\$(sha256 -q \"\$p\")\" != \"\${v#sha256=}\" ]; then echo \"CHANGED \$p\"; fi;; esac; done < '$m'; find -x . \\( -type f -o -type l \\) | sed 's|^\\./||' | LC_ALL=C sort | LC_ALL=C comm -13 \"\$t\" - | sed 's/^/UNLISTED /'; } )"
         printf '%s\n' "rm -f \"\$t\""
@@ -1240,9 +1282,9 @@ ___stage_rescue_status1() {
 _stage_rescue_status_show1() {
         local ds=""
         ds=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/rescue/dataset" 2>/dev/null)
-        emit_note "stage rescue status '$1': dataset ${ds:--}, mount point $ELEBAKE_ROOT/mnt/$1-rescue"
-        printf '%s\n' "zfs list -r -o name,used,mountpoint,canmount '${ds:-none}' 2>/dev/null || printf '# rescue dataset %s: not there (stage rescue dataset make)\\n' '${ds:-none}' >&2"
-        printf '%s\n' "zfs list -t snapshot -r -o name,used,creation '${ds:-none}' 2>/dev/null; :"
+        emit_note "stage rescue status '$1': dataset $(optional_get_or_else ds '-'), mount point $ELEBAKE_ROOT/mnt/$1-rescue"
+        printf '%s\n' "zfs list -r -o name,used,mountpoint,canmount '$(optional_get_or_else ds 'none')' 2>/dev/null || printf '# rescue dataset %s: not there (stage rescue dataset make)\\n' '$(optional_get_or_else ds 'none')' >&2"
+        printf '%s\n' "zfs list -t snapshot -r -o name,used,creation '$(optional_get_or_else ds 'none')' 2>/dev/null; :"
         printf '%s\n' "mount | grep ' on $ELEBAKE_ROOT/mnt/$1-rescue ' || printf '# rescue root of %s: not mounted\\n' '$1' >&2"
 }
 
@@ -1638,7 +1680,7 @@ __stage_rescue_package_built1() {
         if test -n "$(ls "$ELEBAKE_BASE/stage/$1/rescue/repo/$name"-*.pkg 2>/dev/null)"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'meta package $name built: $(ls "$ELEBAKE_BASE/stage/$1/rescue/repo/$name"-*.pkg | tr '\n' ' ')'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage $1: meta package ${name:-?} not built (stage rescue package build $1)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage $1: meta package $(optional_get_or_else name '?') not built (stage rescue package build $1)'"
         fi
 }
 

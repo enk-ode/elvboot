@@ -89,8 +89,8 @@
   <dt id="help~2"><a class="permalink" href="#help~2"><b>help
     environment</b></a></dt>
   <dd>The concept topic: the environment system and the safety-first design
-      (interpreters, pins, the three-layer cascade, profiles, logs) &#x2013;
-      template/manual/topic-environment.md</dd>
+      (interpreters, pins, unset and empty variables, where a variable lives,
+      profiles, logs) &#x2013; template/manual/topic-environment.md</dd>
   <dt id="help~3"><a class="permalink" href="#help~3"><b>help
     manual</b></a></dt>
   <dd>Emit the complete manual as Pandoc Markdown, part by part: the title
@@ -118,12 +118,13 @@
       (bash-completion back-end): the words typed so far, the last one being the
       word under the cursor</dd>
   <dt id="Inspect-by-default"><a class="permalink" href="#Inspect-by-default"><b>Inspect-by-default</b></a></dt>
-  <dd>Pipeline commands PRINT their shell: review, then append `| sh' to run (`|
-      sudo sh' where the ESP or root-only keys are involved). Bookkeeping
-      (add/bind/setenv/filter) is pinned to sh and acts directly. Experienced
-      users may flip the safety default so EVERY terminal acts: elebake setenv
-      ELEBAKE_TERMINAL_INTERPRETER sh (inspect any single command via setintp
-      &lt;family&gt; cat, or per run under an explicit interpreter).</dd>
+  <dd>Every anchor runs under a pin. The profile pins what acts to sh (sudo sh
+      where the ESP, root-only keys or the kernel are involved) and what reports
+      to cat; the class default ELEBAKE_TERMINAL_INTERPRETER=cat catches a
+      terminal without a pin, so it prints instead of acting. A command
+      therefore acts when typed; to see first what it would do, pin it to cat
+      for the moment: elebake setintp stage_sign_key_bind cat elebake unsetintp
+      stage_sign_key_bind (the profile&#x2019;s pin again)</dd>
 </dl>
 </section>
 <section class="Ss">
@@ -133,9 +134,9 @@
     interpreter pins read and changed (setenv, getenv, unsetenv, setintp,
     getintp).</p>
 <dl class="Bl-tag">
-  <dt id="printenv"><a class="permalink" href="#printenv"><b>printenv
-    [&lt;VAR&gt;]</b></a></dt>
-  <dd>Show all effective environment variables, or just one</dd>
+  <dt id="printenv"><a class="permalink" href="#printenv"><b>printenv</b></a></dt>
+  <dd>Show all effective environment variables, sorted; one variable with its
+      source is `getenv &lt;VAR&gt;'</dd>
 </dl>
 </section>
 <section class="Ss">
@@ -314,13 +315,17 @@
       host&#x2019;s address, not a loader value &#x2013; no baseline, no
       rebuild; set, then mk and install</dd>
   <dt id="ELEBAKE_MAKEARGS"><a class="permalink" href="#ELEBAKE_MAKEARGS"><b>ELEBAKE_MAKEARGS</b></a></dt>
-  <dd>Extra make(1) arguments appended to every stand/ component build
-    (stage</dd>
+  <dd>Extra make(1) arguments appended to every stand/ component build (stage
+      build) and to the kernel build and install</dd>
   <dt id="ELEBAKE_PAGER"><a class="permalink" href="#ELEBAKE_PAGER"><b>ELEBAKE_PAGER</b></a></dt>
   <dd>The pager <span class="Li">last \&lt;n\&gt; \| sh</span> opens on a trace
       (stdin from /dev/tty, so it works under <span class="Li">... \|
       sh</span>). No fallback to the login environment: an unset pin is a
       refusal</dd>
+  <dt id="ELEBAKE_SECRET_LIFETIME"><a class="permalink" href="#ELEBAKE_SECRET_LIFETIME"><b>ELEBAKE_SECRET_LIFETIME</b></a></dt>
+  <dd>The minutes a kept secret (.tmp/secret/&lt;basename&gt;, written by secret
+      add) may wait for the command that takes it. `secret prune' removes every
+      older one; `secret add' and `secret list' begin with it</dd>
   <dt id="ELEBAKE_STATE_DB"><a class="permalink" href="#ELEBAKE_STATE_DB"><b>ELEBAKE_STATE_DB</b></a></dt>
   <dd>The state directory of the generated earlboot/elvbootd scripts on the
       target (ELV_STATE in the scripts: appraisal, book, heartbeat, spool,
@@ -436,7 +441,7 @@ elebake setintp report_render 'sudo sh'
 </section>
 </main>
 <div class="foot" role="doc-pagefooter" aria-label="Manual footer
-  line"><span class="foot-left">elvboot</span> <span class="foot-date">November
-  28, 2026</span> <span class="foot-right">ELVBOOT(8)</span></div>
+  line"><span class="foot-left">elvboot</span> <span class="foot-date">December
+  12, 2026</span> <span class="foot-right">ELVBOOT(8)</span></div>
 </body>
 </html>

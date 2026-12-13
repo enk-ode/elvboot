@@ -12,7 +12,9 @@
 #                            in include/help.sh turns a source into values. ctxname names
 #                            the placeholder whose typed word is passed as <ctx> (stage).
 # ch/cc/cg/cr carry the ANSI colours (empty when ELEBAKE_DISPLAY_ANSI is 0).
-# Tags: @command @summary @group @param @option @env @returns @example @see @internal
+# Tags: @command @summary @group @param @option @env @secret @returns @example @see @internal
+# @secret <what>: <the way it travels> (per command): where a secret comes from, where it
+# goes, who moves it -- shown as 'Secrets:' so the user can follow his secret through the tool
 # @completion <placeholder> <source> (per command); @defcompletion <placeholder> <source>
 # in a free-standing block is the table every usage placeholder resolves through;
 # @defgroup <id> <title> with @order and body lines define a group; @topic adds prose to a group.
@@ -28,7 +30,7 @@ function cand(kind, v, pre,   key){
 # tokens: a usage line as argument tokens, brackets stripped:
 # "dump [<strategy> [<stage>|all]]" -> dump, <strategy>, <stage>|all
 function tokens(u, t,   n, i, x, k){ n=split(u, raw, " "); k=0
-	for(i=1;i<=n;i++){ x=raw[i]; gsub(/[\[\]]/,"",x); if(x!="") t[++k]=x } return k }
+	for(i=1;i<=n;i++){ x=raw[i]; gsub(/[][]/,"",x); if(x!="") t[++k]=x } return k }
 # isph: is <nm> a placeholder of command p? The table decides - a name with
 # a @completion/@defcompletion source is a placeholder, anything else in
 # <...> is a literal alternative (<exist|verify>, <path|->, <stage>|all).
@@ -76,7 +78,7 @@ BEGIN{ seq=0; if (tool=="") tool="elebake"; nonly=split(only, oa, " "); for(i=1;
 /^#@help/ { fn=$0; sub(/^#@help[ \t]*/,"",fn); sub(/[ \t].*$/,"",fn)
         if (nonly>0 && fn!="" && !(fn in onlyset)) { skip=1; next }
         skip=0; inblk=1; kind=""; usage=""; summary=""; ret=""; body=""; internal=0;
-gc=0; pc=0; ec=0; sc=0; vc=0; xc=0; dgid=""; dgtitle=""; dgord=999; topic="";
+gc=0; pc=0; ec=0; sc=0; vc=0; xc=0; qc=0; dgid=""; dgtitle=""; dgord=999; topic="";
 next }
 skip && /^#@end$/ { skip=0; next }
 skip { next }
@@ -88,6 +90,7 @@ inblk && /^#@end$/ {
                 cne[p]=ec; for(i=1;i<=ec;i++) cex[p,i]=exs[i]
                 cns[p]=sc; for(i=1;i<=sc;i++) cse[p,i]=seer[i]
                 cnv[p]=vc; for(i=1;i<=vc;i++) cv[p,i]=env[i]
+                cnq[p]=qc; for(i=1;i<=qc;i++) cq[p,i]=sec[i]
                 for(i=1;i<=xc;i++){ nm=cmpl[i]; sub(/[ \t].*$/,"",nm); src=cmpl[i]; sub(/^[^ \t]+[ \t]+/,"",src); ccomp[p,nm]=src }
                 if (!internal) for(i=1;i<=gc;i++){ g=grp[i]; gmn[g]++; gm[g,gmn[g]]=p }
         } else if (kind=="defgroup") {
@@ -108,6 +111,7 @@ inblk {
 else if(name=="group"){grp[++gc]=val}
 else if(name=="param"){prm[++pc]=val}
 else if(name=="env"){env[++vc]=val}
+else if(name=="secret"){sec[++qc]=val}
 else if(name=="option"){prm[++pc]="--" val}
 else if(name=="returns"){ret=val}
 else if(name=="example"){exs[++ec]=val}
@@ -147,6 +151,7 @@ if (mode=="detail") {
         print "  " cs[target]
         if (cnp[target]>0){ print ""; print ch "Arguments:" cr; for(i=1;i<=cnp[target];i++) print "  " cp[target,i] }
         if (cr_[target]!=""){ print ""; print ch "Output:" cr "  " cr_[target] }
+        if (cnq[target]>0){ print ""; print ch "Secrets:" cr; for(i=1;i<=cnq[target];i++) print "  " cq[target,i]; print "  " cg "(a secret travels as the path of a file, never as an argument or as output)" cr }
         if (cnv[target]>0){ print ""; print ch "Environment:" cr; for(i=1;i<=cnv[target];i++) print "  " cv[target,i]; print "  " cg "(details: elebake help env <VAR>)" cr }
         if (cne[target]>0){ print ""; print ch "Examples:" cr; for(i=1;i<=cne[target];i++) print "  " cc cex[target,i] cr }
         if (cns[target]>0){ print ""; print ch "See also:" cr; for(i=1;i<=cns[target];i++) print "  " cc tool " " cse[target,i] cr }

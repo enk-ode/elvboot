@@ -285,7 +285,7 @@ ___environment_cache_on0() {
 # @see     environment cache on
 #@end
 _environment_cache_render0() {
-        ( unset ELEBAKE_CACHE_ENV_ARGS; build_env_args_full )
+        ( ELEBAKE_CACHE_ENV_ARGS=""; build_env_args_full )
 }
 
 #@help _environment_cache_place0
@@ -306,16 +306,16 @@ _environment_cache_place0() {
 
 #@help ___environment_refresh0
 # @command environment refresh
-# @summary The environment as a new call finds it: at generation time ELEBAKE_CACHE_ENV_ARGS and ELEBAKE_CONTEXT_BOOTSTRAPPED are unset; the lines are 'environment cache off' and 'environment cache on' -- the cache rebuilt from .env/ when they run, the calls after them look their pins up afresh. A dump places it after the setenv lines of its prologue and of its epilogue
+# @summary The environment as a new call finds it: at generation time ELEBAKE_CACHE_ENV_ARGS and ELEBAKE_CONTEXT_BOOTSTRAPPED are emptied; the lines are 'environment cache off' and 'environment cache on' -- the cache rebuilt from .env/ when they run, the calls after them look their pins up afresh. A dump places it after the setenv lines of its prologue and of its epilogue
 # @group   configuration
-# @env     ELEBAKE_CACHE_ENV_ARGS        unset here; the cache the lines rebuild
-# @env     ELEBAKE_CONTEXT_BOOTSTRAPPED  unset here
+# @env     ELEBAKE_CACHE_ENV_ARGS        emptied here; the cache the lines rebuild
+# @env     ELEBAKE_CONTEXT_BOOTSTRAPPED  emptied here
 # @see     environment cache
 # @see     dump
 #@end
 ___environment_refresh0() {
-        unset ELEBAKE_CACHE_ENV_ARGS
-        unset ELEBAKE_CONTEXT_BOOTSTRAPPED
+        ELEBAKE_CACHE_ENV_ARGS=""
+        ELEBAKE_CONTEXT_BOOTSTRAPPED=""
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" environment cache off"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" environment cache on"
 }
@@ -426,14 +426,15 @@ _environment_freeze_warn1() {
 # @see     environment freeze
 #@end
 ___environment_freeze_pins0() {
-        local f="" v="" x="" fns="" want="" lines=0
+        local f="" v="" x="" fns="" want="" lines=0 stem=""
         for f in "$ELEBAKE_BASE"/.env/local/ELEBAKE_INTERPRETER_* "$ELEBAKE_BASE"/.env/local/ELEBAKE_COMBINATOR_INTERPRETER "$ELEBAKE_BASE"/.env/local/ELEBAKE_BATCH_COMBINATOR_INTERPRETER; do
                 [ -f "$f" ] || continue
                 v=${f##*/}; x=${v#ELEBAKE_INTERPRETER_}; want=""
                 case "$v" in
                 ELEBAKE_COMBINATOR_INTERPRETER|ELEBAKE_BATCH_COMBINATOR_INTERPRETER) want=$(sed -n 1p "$ELEBAKE_TEMPLATE_DIR/environment/$v") ;;
                 *[!A-Za-z0-9_]*) ;;
-                *)      eval "fns=\"\${ANCHOR_STEM_${x%[0-9]}:-} \${ANCHOR_STEM_${x}:-}\""
+                *)      fns=""
+                        for stem in "ANCHOR_STEM_${x%[0-9]}" "ANCHOR_STEM_$x"; do ! variable_is_set "$stem" || eval "fns=\"\$fns \$$stem\""; done
                         case " $fns " in
                         *" ___"*) want=$(sed -n 1p "$ELEBAKE_TEMPLATE_DIR/environment/ELEBAKE_BATCH_COMBINATOR_INTERPRETER") ;;
                         *" __"*)  want=$(sed -n 1p "$ELEBAKE_TEMPLATE_DIR/environment/ELEBAKE_COMBINATOR_INTERPRETER") ;;
@@ -471,7 +472,7 @@ _environment_freeze_mark0() {
 # @see     setenv
 #@end
 __environment_frozen_allows1() {
-        local x="" fns=""
+        local x="" fns="" stem=""
         if [ ! -f "$ELEBAKE_BASE/.env/frozen" ]; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'environment not frozen: $1 may change'"
                 return 0
@@ -480,7 +481,7 @@ __environment_frozen_allows1() {
         case "$1" in
         ELEBAKE_COMBINATOR_INTERPRETER|ELEBAKE_BATCH_COMBINATOR_INTERPRETER) fns="__" ;;
         *[!A-Za-z0-9_]*) fns="" ;;
-        *) eval "fns=\"\${ANCHOR_STEM_${x%[0-9]}:-} \${ANCHOR_STEM_${x}:-}\"" ;;
+        *) fns=""; for stem in "ANCHOR_STEM_${x%[0-9]}" "ANCHOR_STEM_$x"; do ! variable_is_set "$stem" || eval "fns=\"\$fns \$$stem\""; done ;;
         esac
         case " $fns " in
         *" __"*) printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'environment frozen: $1 is a combinator or batch pin -- the shipped default stays (a deviation is a template decision, taken before the freeze)'" ;;
@@ -781,7 +782,7 @@ ___destroy_worktrees_remove0() {
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" destroy worktree remove '$(readlink "$link")'"
                 n=$((n + 1))
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no stage worktree registered'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no stage worktree registered'"
 }
 
 #@help __destroy_worktree_remove1
@@ -793,7 +794,7 @@ ___destroy_worktrees_remove0() {
 # @see     destroy worktrees remove
 #@end
 __destroy_worktree_remove1() {
-        if test -n "${ELEBAKE_FREEBSD_SRC:-}"; then
+        if test -n "$ELEBAKE_FREEBSD_SRC"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" destroy worktree unregister '$1'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" destroy worktree delete '$1'"
@@ -907,7 +908,7 @@ _version0() {
         local commit=""
         commit=$(git -C "$ELEBAKE_LIBDIR" rev-parse --short HEAD 2>/dev/null)
         test -n "$commit" || commit=$(head -n1 "$ELEBAKE_LIBDIR/VERSION" 2>/dev/null)	# the package: no checkout, the commit written at stage time
-        printf 'elebake %s %s\n' "$ELEBAKE_FORMAT" "${commit:-unknown}"
+        printf 'elebake %s %s\n' "$ELEBAKE_FORMAT" "$(optional_get_or_else commit 'unknown')"
 }
 
 #@help __dump0
@@ -1021,7 +1022,7 @@ ___dump_prologue2() {
 _dump_header2() {
         local commit=""
         commit=$(git -C "$ELEBAKE_LIBDIR" rev-parse --short HEAD 2>/dev/null)
-        printf '# elebake database dump\n# Generator: elebake %s %s\n# Version: %s\n' "$ELEBAKE_FORMAT" "${commit:-unknown}" "$ELEBAKE_FORMAT"
+        printf '# elebake database dump\n# Generator: elebake %s %s\n# Version: %s\n' "$ELEBAKE_FORMAT" "$(optional_get_or_else commit 'unknown')" "$ELEBAKE_FORMAT"
         printf '# Generated: %s\n# Serial: %s\n# Strategy: %s\n# Profile: %s\n# Base: %s\n\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(($2 + 1))" "$1" "$(ls "$ELEBAKE_BASE/.env/default" 2>/dev/null | sed -n 's/^ELEBAKE_PROFILE_//p' | head -n1 | tr '[:upper:]' '[:lower:]')" "$ELEBAKE_BASE"
 }
 
@@ -1061,57 +1062,64 @@ __restore1() {
 __restore2() {
         local format=""
         format=$(sed -n "s/^# Version: //p" "$1" 2>/dev/null | head -n1)
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore 'v${format:-?}' '$1' '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore 'v$(optional_get_or_else format '?')' '$1' '$2'"
 }
 
 #@help __restore_v22
-# @internal 'restore v2 <dump> <base>': the dump's serial, read here from its header -> 'restore v2 <dump> <base> <serial>', else an error line (not readable, or no numeric serial)
+# @internal 'restore v2 <dump> <base>': a format-2 dump goes the way of format 3 -- rewrite to 'restore v3 <dump> <base>'; on that way 'restore lift' takes the secrets a format-2 dump carries as arguments out of its lines, file to file
 #@end
 __restore_v22() {
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$2'"
+}
+
+#@help __restore_v32
+# @internal 'restore v3 <dump> <base>': the dump's serial, read here from its header -> 'restore v3 <dump> <base> <serial>', else an error line (not readable, or no numeric serial)
+#@end
+__restore_v32() {
         local serial=""
         serial=$(sed -n 's/^# Serial: //p' "$1" 2>/dev/null | head -n1)
         if ! test -r "$1"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'restore: dump file not found or not readable: $1'"
         elif printf '%s\n' "$serial" | grep -qx '[0-9][0-9]*'; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v2 '$1' '$2' '$serial'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$2' '$serial'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'restore: dump carries no numeric # Serial: header: $1'"
         fi
 }
 
-#@help __restore_v23
-# @internal 'restore v2 <dump> <base> <serial>': the pinned attest key, an openpgp record with a keyid -> 'restore v2 ... <key>', else an error line
+#@help __restore_v33
+# @internal 'restore v3 <dump> <base> <serial>': the pinned attest key, an openpgp record with a keyid -> 'restore v3 ... <key>', else an error line
 # @env     ELEBAKE_ARCHIVE_ATTEST_KEY  the openpgp record naming the pinned signer
 #@end
-__restore_v23() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}" keyid=""
-        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/${key:-.}/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
+__restore_v33() {
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY" keyid=""
+        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/$(optional_get_or_else key '.')/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
         case "$keyid" in
                 ????????????????*) case "$keyid" in *[!0-9A-F]*) keyid="" ;; esac ;;
                 *) keyid="" ;;
         esac
         if test -n "$key" && test -n "$keyid"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v2 '$1' '$2' '$3' '$key'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$2' '$3' '$key'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'ELEBAKE_ARCHIVE_ATTEST_KEY not set or its openpgp record incomplete (a keyid of 16+ hex digits; openpgp add <name> <fingerprint>; setenv ELEBAKE_ARCHIVE_ATTEST_KEY <name>)'"
         fi
 }
 
-#@help __restore_v24
-# @internal 'restore v2 <dump> <base> <serial> <key>': the signer of <dump>.asc, gpg's status lines read here, once -> 'restore v2 ... <fpr>' when it is the pinned key, else an error line with the one reason (unsigned, bad, expired, revoked, a different key)
+#@help __restore_v34
+# @internal 'restore v3 <dump> <base> <serial> <key>': the signer of <dump>.asc, gpg's status lines read here, once -> 'restore v3 ... <fpr>' when it is the pinned key, else an error line with the one reason (unsigned, bad, expired, revoked, a different key)
 #@end
-__restore_v24() {
+__restore_v34() {
         local keyid="" gh="" status="" fpr="" pfpr="" why=""
         keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/$4/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
         gh=$(head -n1 "$ELEBAKE_BASE/openpgp/$4/gnupghome" 2>/dev/null)
         if ! test -f "$1.asc"; then
                 why="unsigned: no $1.asc"
         elif test -n "$gh"; then
-                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         else
-                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         fi
-        printf '%s\n' "$status" >>"${LOG_FILE:-/dev/null}"
+        printf '%s\n' "$status" >>"$LOG_FILE"
         fpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $3; exit}')
         pfpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}')
         test -n "$why" || case "$status" in
@@ -1124,16 +1132,16 @@ __restore_v24() {
                 *) why="no good signature (see the log for gpg status)" ;;
         esac
         if test -z "$why"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v2 '$1' '$2' '$3' '$4' '$fpr'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$2' '$3' '$4' '$fpr'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error $(sq "restore: $why") '(file $1, expected signer: openpgp record $4)'"
         fi
 }
 
-#@help __restore_v25
-# @internal 'restore v2 <dump> <base> <serial> <key> <fpr>': the signer's highest receipt in this database, read from the records -> 'restore v2 ... <floor>' (0 without receipts)
+#@help __restore_v35
+# @internal 'restore v3 <dump> <base> <serial> <key> <fpr>': the signer's highest receipt in this database, read from the records -> 'restore v3 ... <floor>' (0 without receipts)
 #@end
-__restore_v25() {
+__restore_v35() {
         local r="" s="" floor=0
         for r in "$ELEBAKE_BASE"/provenance/*/; do
                 test "$(head -n1 "$r/signer" 2>/dev/null)" = "$5" || continue
@@ -1141,22 +1149,55 @@ __restore_v25() {
                 case "$s" in ''|*[!0-9]*) continue ;; esac
                 test "$s" -le "$floor" || floor=$s
         done
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v2 '$1' '$2' '$3' '$4' '$5' '$floor'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$2' '$3' '$4' '$5' '$floor'"
 }
 
-#@help ___restore_v26
-# @internal 'restore v2 <dump> <base> <serial> <key> <fpr> <floor>': Restore a format-2 dump, every detail read once on the way here (the serial, the pinned key, the signer, the signer's floor), pruned against the bundle's collection, replayed fail-fast: the serial is not below the floor (no downgrade), the base exists -- then the replay (a batch under keep-going, so a re-run survives 'stage add' on an existing stage)
+#@help ___restore_v36
+# @internal 'restore v3 <dump> <base> <serial> <key> <fpr> <floor>': Restore a format-3 dump, every detail read once on the way here (the serial, the pinned key, the signer, the signer's floor), pruned against the bundle's collection, replayed fail-fast: the serial is not below the floor (no downgrade), the base exists -- then the replay (a batch under keep-going, so a re-run survives 'stage add' on an existing stage)
 #@end
-___restore_v26() {
+___restore_v36() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore serial admissible '$3' '$6' '$5'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore base exists '$2'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore lift '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore prune '$1' '$2'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore replay '$2/replay.sh' '$2'"
 }
 
+#@help __restore_lift2
+# @internal arity-2 sibling of 'restore lift' (restore lift <dump> <base>): the dump's format, read from its '# Version:' header, is a number: rewrite to 'restore lift <format> <dump> <base>', else an error line
+#@end
+__restore_lift2() {
+        local format=""
+        format=$(sed -n "s/^# Version: //p" "$1" 2>/dev/null | head -n1)
+        if printf '%s\n' "$format" | grep -qx '[0-9][0-9]*'; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore lift '$format' '$1' '$2'"
+        else
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'restore: dump carries no numeric # Version: header: $1'"
+        fi
+}
+
+#@help _restore_lift3
+# @command restore lift <format> <dump> <base>
+# @summary Act terminal (owner): <base>/replay.in written from the dump by awk/lift.awk. A dump of this format passes as it is. A format-2 dump carried secrets as arguments (a baseline *_SECRET, *_DURESS, *_SALT; a kenv leaf of ELEBAKE_KENV_MASK; the expectation of a measure_answer claim): each value is taken out of its line and kept as .tmp/secret/v2-<line> (0600), and the line names the kept secret instead -- the replay then stores it like one from 'secret add'
+# @group   database
+# @internal
+# @env     ELEBAKE_TEMPLATE_DIR  where awk/lift.awk lives
+# @env     ELEBAKE_KENV_MASK  the leaves of loader.trust.<gate> that are secrets
+# @secret  the secrets a format-2 dump carries in its lines: <dump> -> .tmp/secret/v2-<line> (0600), by awk inside the running script, file to file; the dump file itself still holds them
+# @see     restore
+# @see     secret add
+#@end
+_restore_lift3() {
+        cat <<EOF
+umask 077
+mkdir -p '$ELEBAKE_BASE/.tmp/secret' && chmod 0700 '$ELEBAKE_BASE/.tmp/secret' || exit 1
+awk -v format='$1' -v mask='${ELEBAKE_KENV_MASK#-}' -v dir='$ELEBAKE_BASE/.tmp/secret' -f '$ELEBAKE_TEMPLATE_DIR/awk/lift.awk' '$2' '$2' > '$3/replay.in' || exit 1
+EOF
+}
+
 #@help _restore_prune2
 # @command restore prune <dump> <base>
-# @summary Act terminal (owner): <base>/replay.sh written from the dump -- every line naming a base element the bundle's collection (<base>/export/collection) marks as dropped becomes a '# dropped (<reason>)' comment (a redacted pair: backups, markers, site.mk travel as description only), the rest as it is; no collection in the bundle, nothing pruned
+# @summary Act terminal (owner): <base>/replay.sh written from the lifted dump (<base>/replay.in, removed afterwards) -- every line naming a base element the bundle's collection (<base>/export/collection) marks as dropped becomes a '# dropped (<reason>)' comment (a redacted pair: backups, markers, site.mk travel as description only), the rest as it is; no collection in the bundle, nothing pruned
 # @group   database
 # @internal
 # @env     ELEBAKE_TEMPLATE_DIR  where awk/prune.awk lives
@@ -1170,7 +1211,8 @@ _restore_prune2() {
                 links="$links${links:+;}${l#"$2"/}=$(readlink "$l" | sed 's|^\.\./||')"
         done
         emit_note "restore: $1 -> $2/replay.sh (the lines naming what the bundle dropped commented out)"
-        printf '%s\n' "awk -v collection='$2/export/collection' -v links='$links' -f '$ELEBAKE_TEMPLATE_DIR/awk/prune.awk' '$1' > '$2/replay.sh' || exit 1"
+        printf '%s\n' "awk -v collection='$2/export/collection' -v links='$links' -f '$ELEBAKE_TEMPLATE_DIR/awk/prune.awk' '$2/replay.in' > '$2/replay.sh' || exit 1"
+        printf '%s\n' "rm -f '$2/replay.in'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$2/replay.sh'"
 }
 
@@ -1206,8 +1248,8 @@ __dump_readable1() {
 # @see     import
 #@end
 __archive_key_pinned0() {
-        if test -n "${ELEBAKE_ARCHIVE_ATTEST_KEY:-}" && test -f "$ELEBAKE_BASE/openpgp/${ELEBAKE_ARCHIVE_ATTEST_KEY:-}/keyid"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'attest key ${ELEBAKE_ARCHIVE_ATTEST_KEY:-} pinned'"
+        if test -n "$ELEBAKE_ARCHIVE_ATTEST_KEY" && test -f "$ELEBAKE_BASE/openpgp/$ELEBAKE_ARCHIVE_ATTEST_KEY/keyid"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'attest key $ELEBAKE_ARCHIVE_ATTEST_KEY pinned'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'ELEBAKE_ARCHIVE_ATTEST_KEY not set or its openpgp record incomplete (openpgp add <name> <fingerprint>; setenv ELEBAKE_ARCHIVE_ATTEST_KEY <name>)'"
         fi
@@ -1285,11 +1327,12 @@ __batch1() {
 #@end
 _batch2() {
         local filepath="$1"
-        local cleanup="${2:-false}"
-        local keep_going="${ELEBAKE_BATCH_KEEP_GOING:-0}"
+        local cleanup="$2"
+        local keep_going="$ELEBAKE_BATCH_KEEP_GOING"
         # keep-going belongs to THIS batch (its pin set it); a nested batch decides
-        # for itself -- inherited, the checks of an inner batch would not stop its act
-        unset ELEBAKE_BATCH_KEEP_GOING
+        # for itself -- inherited, the checks of an inner batch would not stop its act.
+        # What the children are handed is the value the context starts with.
+        ELEBAKE_BATCH_KEEP_GOING=0
         local base="$ELEBAKE_BASE"
         local success_count=0
         local fail_count=0
@@ -1312,7 +1355,7 @@ _batch2() {
 
         # Extract producer bit from EXIT_BITS
         # Last character should be the producer bit we just set
-        local exit_bits="${ELEBAKE_CONTEXT_EXIT_BITS:-0}"
+        local exit_bits="$ELEBAKE_CONTEXT_EXIT_BITS"
         local p_bit="${exit_bits##* }"
         # Handle case where EXIT_BITS might just be "0" or "1" (not space-separated)
         case "$p_bit" in
@@ -1463,7 +1506,7 @@ _batch2() {
         trace_log "|" "_batch2" "Summary: $success_count succeeded, $fail_count failed"
 
         # Show EXIT_BITS structure
-        if [ -n "${ELEBAKE_CONTEXT_EXIT_BITS:-}" ]; then
+        if [ -n "$ELEBAKE_CONTEXT_EXIT_BITS" ]; then
                 trace_log "|" "_batch2" "EXIT_BITS structure: ${ELEBAKE_CONTEXT_EXIT_BITS}"
         fi
 
@@ -1492,10 +1535,9 @@ _batch2() {
 }
 
 #@help _printenv0
-# @command printenv [<VAR>]
-# @summary Show all effective environment variables, or just one
+# @command printenv
+# @summary Show all effective environment variables, sorted; one variable with its source is 'getenv <VAR>'
 # @group   configuration
-# @param   VAR  restrict output to a single variable
 # @returns the effective environment
 # @example elebake printenv
 # @see     getenv
@@ -1584,7 +1626,7 @@ __filter3() {
 
 #@help __filter_redacted2
 # @command filter redacted <collection> <filtered>
-# @summary Drop what is a machine secret in spirit: marker values, site.mk baselines, backups -- and always the operational directories. What a bug report needs, without the reporter's fingerprints. The collection is readable: rewrite to 'filter write redacted ...', else an error line
+# @summary Drop what is a machine secret in spirit: marker values, site.mk baselines, backups, the records of secret baselines (*_SECRET, *_DURESS, *_SALT) and kenv leaves (answer, answer.first, salt) and the expectation records (the hashes of the sentinel answers are among them; the dump replays the public ones) -- and always the operational directories. What a bug report needs, without the reporter's fingerprints. The collection is readable: rewrite to 'filter write redacted ...', else an error line
 # @group   database
 # @example elebake filter redacted export/collection export/filtered
 # @see     filter write
@@ -1689,7 +1731,7 @@ __collection_readable1() {
 # @see     bundle
 #@end
 __archiver_set0() {
-        if test -n "${ELEBAKE_ARCHIVER:-}"; then
+        if test -n "$ELEBAKE_ARCHIVER"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'archiver set'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'bundle: ELEBAKE_ARCHIVER not set (environment init <profile>)'"
@@ -1927,7 +1969,7 @@ _incoming_remove1() {
 # @summary Unpack an archive into a scratch directory with ELEBAKE_EXTRACTOR: the archive readable, the extractor set, the destination absolute and empty (or not yet there); then 'extract unpack'
 # @group   database
 # @env     ELEBAKE_EXTRACTOR  the unpacking template; $a is the archive, $d the destination
-# @example elebake extract ~/.elebake/bundle/a1b2c3d.tar.gz /tmp/incoming
+# @example elebake extract ~/.elebake/bundle/a1b2c3d.tar.gz ~/.elebake/incoming/a1b2c3d
 # @see     bundle
 # @see     import
 #@end
@@ -1948,7 +1990,7 @@ ___extract2() {
 # @see     extract
 #@end
 __extractor_set0() {
-        if test -n "${ELEBAKE_EXTRACTOR:-}"; then
+        if test -n "$ELEBAKE_EXTRACTOR"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'extractor set'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'extract: ELEBAKE_EXTRACTOR not set (environment init <profile>)'"
@@ -2115,7 +2157,7 @@ _export_fresh1() {
 # @internal the export with the serial read: dump, collect, filter, manifest attest, bundle, seal, attest, provenance serial
 #@end
 ___export_pair6() {
-        local work="$ELEBAKE_BASE/export" key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}"
+        local work="$ELEBAKE_BASE/export" key="$ELEBAKE_ARCHIVE_ATTEST_KEY"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" archive key pinned"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" export fresh '$3'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" dump '$1' '$5' '$6' > '$3'"
@@ -2167,8 +2209,7 @@ __import2() {
 __import_bootstrap2() {
         local pat='^"\$ELEBAKE_CONTEXT_SCRIPT" openpgp add ' profile="" tmp="" line="" name="" keyid="" gh="" status="" fpr="" pfpr="" rec="" rgh="" why="" seen=0
         profile=$(sed -n 's/^# Profile: //p' "$1" 2>/dev/null | head -n1)
-        tmp="${TMPDIR:-/tmp}/import-bootstrap.$$"
-        grep "$pat" "$1" > "$tmp" 2>/dev/null
+        tmp=$(grep "$pat" "$1" 2>/dev/null)
         if test -r "$1" && test -f "$1.asc"; then
                 while IFS= read -r line; do
                         seen=1
@@ -2179,7 +2220,7 @@ __import_bootstrap2() {
                         case "$gh" in '$'*) gh="" ;; esac	# a keyring rebased into the database: it arrives with the bundle
                         test -z "$gh" || test -d "$gh" || continue
                         status=$(dump_signature_status "$1" "$gh")
-                        printf '%s\n' "$status" >>"${LOG_FILE:-/dev/null}"
+                        printf '%s\n' "$status" >>"$LOG_FILE"
                         fpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $3; exit}')
                         pfpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}')
                         case "$status" in
@@ -2188,9 +2229,10 @@ __import_bootstrap2() {
                         esac
                         test -n "$fpr" || continue
                         case "$fpr|$pfpr|" in *"$keyid|"*) rec=$name; rgh=$gh; break ;; esac
-                done < "$tmp"
+                done <<LINES
+$tmp
+LINES
         fi
-        rm -f "$tmp"
         if ! test -r "$1"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'import: dump file not found or not readable: $1'"
         elif ! test -f "$1.asc"; then
@@ -2224,8 +2266,8 @@ ___import_bootstrap6() {
 # @env     ELEBAKE_ARCHIVE_ATTEST_KEY  the openpgp record naming the pinned signer
 #@end
 __import3() {
-        local key="${ELEBAKE_ARCHIVE_ATTEST_KEY:-}" keyid=""
-        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/${key:-.}/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
+        local key="$ELEBAKE_ARCHIVE_ATTEST_KEY" keyid=""
+        keyid=$(head -n1 "$ELEBAKE_BASE/openpgp/$(optional_get_or_else key '.')/keyid" 2>/dev/null | sed 's/^0[xX]//' | tr 'a-f' 'A-F')
         case "$keyid" in
                 ????????????????*) case "$keyid" in *[!0-9A-F]*) keyid="" ;; esac ;;
                 *) keyid="" ;;
@@ -2247,11 +2289,11 @@ __import4() {
         if ! test -f "$1.asc"; then
                 why="unsigned: no $1.asc"
         elif test -n "$gh"; then
-                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         else
-                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"${LOG_FILE:-/dev/null}")
+                status=$(gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>>"$LOG_FILE")
         fi
-        printf '%s\n' "$status" >>"${LOG_FILE:-/dev/null}"
+        printf '%s\n' "$status" >>"$LOG_FILE"
         fpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $3; exit}')
         pfpr=$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}')
         test -n "$why" || case "$status" in
@@ -2295,7 +2337,7 @@ __import6() {
 }
 
 #@help ___import7
-# @internal the import with every detail read: seal verify, incoming clear, extract, manifest verify, provenance add, restore v2
+# @internal the import with every detail read: seal verify, incoming clear, extract, manifest verify, provenance add, restore v3
 #@end
 ___import7() {
         local inc="$ELEBAKE_ROOT/incoming/$(basename "$2" | sed 's/\.[a-z.]*$//')"
@@ -2304,6 +2346,6 @@ ___import7() {
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" extract '$2' '$inc'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" manifest verify '$inc/export/MANIFEST' '$inc' '$4'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" provenance add '$1' '$2' '$3' '$4' '$5' '$6' '$7'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v2 '$1' '$inc' '$3' '$4' '$5' '$6'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" restore v3 '$1' '$inc' '$3' '$4' '$5' '$6'"
 }
 

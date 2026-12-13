@@ -76,8 +76,8 @@ ___pkcs11_prerequisites0() {
 # @see     pkcs11 prerequisites
 #@end
 __pkcs11_module_set0() {
-        if test -n "${ELEBAKE_PKCS11_MODULE:-}" && test -n "${ELEBAKE_PKCS11_BRIDGE:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pkcs11 module ${ELEBAKE_PKCS11_MODULE:-}, bridge ${ELEBAKE_PKCS11_BRIDGE:-}'"
+        if test -n "$ELEBAKE_PKCS11_MODULE" && test -n "$ELEBAKE_PKCS11_BRIDGE"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pkcs11 module $ELEBAKE_PKCS11_MODULE, bridge $ELEBAKE_PKCS11_BRIDGE'"
         else
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'pkcs11 prerequisites: ELEBAKE_PKCS11_MODULE/BRIDGE not set (environment init minimal)'"
         fi
@@ -95,7 +95,7 @@ __pkcs11_module_set0() {
 #@end
 __pkcs11_bridge_set0() {
         local lib=""
-        test "${ELEBAKE_PKCS11_BRIDGE:-}" = provider && lib="${ELEBAKE_PKCS11_PROVIDER:-}" || lib="${ELEBAKE_PKCS11_ENGINE:-}"
+        test "$ELEBAKE_PKCS11_BRIDGE" = provider && lib="$ELEBAKE_PKCS11_PROVIDER" || lib="$ELEBAKE_PKCS11_ENGINE"
         if test -n "$lib"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'pkcs11 bridge library $lib'"
         else
@@ -127,10 +127,10 @@ __pkcs11_tools_installed0() {
 # @see     pkcs11 prerequisites
 #@end
 __pkcs11_module_present0() {
-        if test -f "${ELEBAKE_PKCS11_MODULE:-}"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'module ${ELEBAKE_PKCS11_MODULE:-} present'"
+        if test -f "$ELEBAKE_PKCS11_MODULE"; then
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'module $ELEBAKE_PKCS11_MODULE present'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'pkcs11 prerequisites: PKCS#11 module not found: ${ELEBAKE_PKCS11_MODULE:-} (pkg install opensc)'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'pkcs11 prerequisites: PKCS#11 module not found: $ELEBAKE_PKCS11_MODULE (pkg install opensc)'"
         fi
 }
 
@@ -146,7 +146,7 @@ __pkcs11_module_present0() {
 #@end
 __pkcs11_bridge_present0() {
         local lib=""
-        test "${ELEBAKE_PKCS11_BRIDGE:-}" = provider && lib="${ELEBAKE_PKCS11_PROVIDER:-}" || lib="${ELEBAKE_PKCS11_ENGINE:-}"
+        test "$ELEBAKE_PKCS11_BRIDGE" = provider && lib="$ELEBAKE_PKCS11_PROVIDER" || lib="$ELEBAKE_PKCS11_ENGINE"
         if test -f "$lib"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'bridge library $lib present'"
         else
@@ -165,9 +165,9 @@ __pkcs11_bridge_present0() {
 #@end
 __pkcs11_token_answers0() {
         local tok="" why=""
-        tok=$(pkcs11-tool --module "${ELEBAKE_PKCS11_MODULE:-}" -L 2>/dev/null | sed -n 's/^.*token label[ :]*//p' | head -n1)
+        tok=$(pkcs11-tool --module "$ELEBAKE_PKCS11_MODULE" -L 2>/dev/null | sed -n 's/^.*token label[ :]*//p' | head -n1)
         if test -n "$tok"; then
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'pkcs11 prerequisites ok (checked at generation time): token $tok via ${ELEBAKE_PKCS11_BRIDGE:-} bridge'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'pkcs11 prerequisites ok (checked at generation time): token $tok via $ELEBAKE_PKCS11_BRIDGE bridge'"
         else
                 if ! command -v pcscd > /dev/null 2>&1; then
                         why="pcsc-lite not installed (pkg install pcsc-lite libccid)"
@@ -196,7 +196,7 @@ ___pkcs11_dump0() {
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" pkcs11 add '$(basename "$rec")' '$(head -n1 "$rec/uri" 2>/dev/null)' $(rebase_db_path "$(head -n1 "$rec/cert" 2>/dev/null)")"
                 backend_dump_extra_lines pkcs11 "$(basename "$rec")" uri cert
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pkcs11 keys to dump'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pkcs11 keys to dump'"
 }
 
 #@help __pkcs11_import2
@@ -223,7 +223,7 @@ ___pkcs11_collect0() {
                 n=$((n + 1))
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" pkcs11 collect '$(basename "$r")'"
         done
-        test "${n:-0}" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pkcs11 keys to collect'"
+        test "$n" -gt 0 || printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" comment 'no pkcs11 keys to collect'"
 }
 
 #@help __pkcs11_collect1

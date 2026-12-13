@@ -3,5 +3,24 @@
 */marker/* redacted
 */backup/* redacted
 */site.mk redacted
+# The secrets of the records: the baselines whose name says so, the kenv leaves of the shipped
+# ELEBAKE_KENV_MASK (answer, answer.first, salt), and the expectation records -- the hash of a
+# sentinel answer is one of them, and its file name does not tell; a public expectation loses
+# nothing, the dump replays it as 'expectation add'.
+*/baselines/*_SECRET redacted
+*/baselines/*_DURESS redacted
+*/baselines/*_SALT redacted
+*/kenv/loader.trust.*.answer redacted
+*/kenv/loader.trust.*.answer.first redacted
+*/kenv/loader.trust.*.salt redacted
+*/foundation/expectations/* redacted
+# The rendered hooks hold the word secret and the answer hashes in clear; 'stage earlboot mk'
+# and 'stage elvbootd mk' render them again from the records.
+*/hooks/* redacted
+# A GnuPG home inside a key record: its public keyring travels (signatures are verified
+# against it), the private halves never do.
+*/private-keys-v1.d/* redacted
+*/openpgp-revocs.d/* redacted
+*/secring.gpg redacted
 */.tmp/* operational
 */.log/* operational

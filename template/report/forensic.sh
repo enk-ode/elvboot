@@ -10,24 +10,39 @@
 # with which witnesses. The second part (the boots, the chain, the
 # explanations on file) is report/render.sh, root's. Arguments: database,
 # stage, template directory, the elebake version line, the state
-# directory. Every section names the files it was read from; nothing
+# directory, the kenv mask (the leaves of loader.trust.<gate> that are
+# secrets). A secret is never printed: a baseline named *_SECRET, *_DURESS
+# or *_SALT, a leaf of the mask and the expectation of a claim over
+# measure_answer (the hash of a sentinel answer) show their length only. Every section names the files it was read from; nothing
 # here is computed from anything but those files. Markdown, flat: no
 # table, every row a key-value line, values in bold, digests and names
 # as code spans, verdicts as pandoc spans (classes pass, fail, skip;
 # template/report/report.lua colours them).
-base=$1; stage=$2; tdir=$3; version=$4; state=$5
+base=$1; stage=$2; tdir=$3; version=$4; state=$5; mask=$6
 S="$base/stage/$stage"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 dbname=$(basename "$(readlink -f "$base" 2>/dev/null || printf '%s' "$base")")
 one() { sed -n 1p "$1" 2>/dev/null; }
 digest() { test -f "$1" && sha256 -q "$1" 2>/dev/null || printf 'absent'; }
 mtime() { test -e "$1" && date -u -r "$(stat -f %m "$1")" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '-'; }
-kv() { printf -- '- %s: **%s**\n' "$1" "${2:-none}"; }
+kv() { if test -n "$2"; then printf -- '- %s: **%s**\n' "$1" "$2"; else printf -- '- %s: **none**\n' "$1"; fi; }
 kc() { if test -n "$2"; then printf -- '- %s: `%s`\n' "$1" "$2"; else printf -- '- %s: none\n' "$1"; fi; }
 redact() {
 	case "$1" in
-	LOADER_TRUST_WORD_SECRET|LOADER_TRUST_RECORD_SALT|LOADER_TRUST_UNLOCK_SECRET) printf '<redacted: %s, %s characters>' "$2" "$(printf '%s' "$3" | wc -c | tr -d ' ')" ;;
+	*_SECRET|*_DURESS|*_SALT) printf '<redacted: %s, %s characters>' "$2" "$(printf '%s' "$3" | wc -c | tr -d ' ')" ;;
 	*) printf '%s' "$3" ;;
+	esac
+}
+leaf() {
+	for m in $mask; do
+		case "$1" in loader.trust.*."$m") printf '<redacted: %s characters>' "$(one "$2" | tr -d '\n' | wc -c | tr -d ' ')"; return ;; esac
+	done
+	one "$2"
+}
+expect() {
+	case "$1" in
+	measure_answer) printf '%s <redacted: %s characters>' "$(one "$2" | cut -d' ' -f1-2)" "$(one "$2" | cut -d' ' -f3- | tr -d '\n' | wc -c | tr -d ' ')" ;;
+	*) one "$2" ;;
 	esac
 }
 printf '# elvboot report -- forensic\n\n'
@@ -58,7 +73,7 @@ done
 printf '\n'
 
 printf '## 3. Requirements\n\n'
-printf 'Per phase the gates bound to it; per gate its claims; per claim the expectation (kind, label, value) and the measurement that produced the value at boot; per policy the reactions (condition -> act). Read from `stage/%s/phases/*`, `foundation/policies/*`, `foundation/gates/*/claims`, `foundation/claims/*`, `foundation/expectations/*`, `foundation/triggers/*`. Expectation kinds: byte <claim> <0|1> (the measurement is a flag), key <claim> <leaf> (the measurement is compared with the leaf the stage carries), digest/string <MACRO> (compared with a baseline of section 4).\n' "$stage"
+printf 'Per phase the gates bound to it; per gate its claims; per claim the expectation (kind, label, value) and the measurement that produced the value at boot; per policy the reactions (condition -> act). Read from `stage/%s/phases/*`, `foundation/policies/*`, `foundation/gates/*/claims`, `foundation/claims/*`, `foundation/expectations/*`, `foundation/triggers/*`. The expectation of a claim over measure_answer is the hash of a sentinel answer: this report withholds it (kind, label and length only). Expectation kinds: byte <claim> <0|1> (the measurement is a flag), key <claim> <leaf> (the measurement is compared with the leaf the stage carries), digest/string <MACRO> (compared with a baseline of section 4).\n' "$stage"
 order="PHASE_BOOT PHASE_BOOT_POST PHASE_LOADER PHASE_LOADER_POST PHASE_KERNEL PHASE_KERNEL_POST SYSINIT MOUNTED STARTUP PERIODIC RESUME MEDIA SHUTDOWN"
 phases=$(for p in $order; do test -f "$S/phases/$p" && printf '%s\n' "$p"; done; ls "$S/phases" 2>/dev/null | while read -r p; do case " $order " in *" $p "*) ;; *) printf '%s\n' "$p" ;; esac; done)
 test -n "$phases" || printf '\n(no phase bound)\n'
@@ -68,11 +83,16 @@ for p in $phases; do
 		gate=$(sed -n 's/^gate //p' "$base/foundation/policies/$pol" 2>/dev/null)
 		reacts=$(sed -n 's/^trigger //p' "$base/foundation/policies/$pol" 2>/dev/null | while read -r t; do printf '%s -> %s; ' "$(one "$base/foundation/triggers/$t" | cut -d' ' -f1)" "$(one "$base/foundation/triggers/$t" | cut -d' ' -f2)"; done)
 		printf '\n#### Gate %s, policy %s\n\n' "$gate" "$pol"
-		printf -- '- reactions: **%s**\n' "${reacts:-none}"
+		test -n "$reacts" || reacts=none
+		printf -- '- reactions: **%s**\n' "$reacts"
 		grep . "$base/foundation/gates/$gate/claims" 2>/dev/null | while read -r c; do
 			set -- $(one "$base/foundation/claims/$c")
-			ex=$(one "$base/foundation/expectations/${4:-}")
-			printf -- '- claim **%s**: expectation `%s`, measurement `%s`\n' "$c" "${ex:-none}" "${1:-?}"
+			meas='?'; exp=''
+			test $# -lt 1 || meas=$1
+			test $# -lt 4 || exp=$4
+			ex=$(expect "$meas" "$base/foundation/expectations/$exp")
+			test -n "$ex" || ex=none
+			printf -- '- claim **%s**: expectation `%s`, measurement `%s`\n' "$c" "$ex" "$meas"
 		done
 		test -s "$base/foundation/gates/$gate/claims" || printf -- '- (no claim: the gate reacts only)\n'
 	done
@@ -90,10 +110,10 @@ test -n "$(ls "$S/baselines" 2>/dev/null)" || printf '(none)\n'
 printf '\n'
 
 printf '## 5. Loader leaves\n\n'
-printf 'The loader.trust.* leaves of the stage (`stage/%s/kenv/*`), rendered into loader.trust.conf and verified by the manifest: what the loader expects, where the TPM indices are, which disks and witnesses it knows. The time is the record'"'"'s last write: a learned expectation (pcr.expected, halt.expected) shows when the owner accepted a new state.\n\n' "$stage"
+printf 'The loader.trust.* leaves of the stage (`stage/%s/kenv/*`), rendered into loader.trust.conf and verified by the manifest: what the loader expects, where the TPM indices are, which disks and witnesses it knows; the leaves that are secrets (salts, answers: the kenv mask) show their length only. The time is the record'"'"'s last write: a learned expectation (pcr.expected, halt.expected) shows when the owner accepted a new state.\n\n' "$stage"
 for f in "$S"/kenv/*; do
 	test -f "$f" || continue
-	printf -- '- `%s` = `%s` (recorded %s)\n' "${f##*/}" "$(one "$f")" "$(mtime "$f")"
+	printf -- '- `%s` = `%s` (recorded %s)\n' "${f##*/}" "$(leaf "${f##*/}" "$f")" "$(mtime "$f")"
 done
 printf '\n'
 

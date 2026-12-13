@@ -221,8 +221,9 @@ ___stage_policy_ensure3() {
 
 #@help ___stage_gate_ensure3
 # @command stage gate ensure <stage> <container> <gate>
-# @summary The gate's prerequisites in the container, per claim the gate lists: the claim's measurement exists in the container's catalog of the stage's checkout, its diagnose likewise (or a comment when it has none), and its expectation's type word dispatches 'stage <type> ensure' (lifting: macro to the loader's macro records, byte and string to a comment)
+# @summary The gate's prerequisites in the container, per claim the gate lists: the claim's measurement exists in the container's catalog of the stage's checkout, its diagnose likewise (or a comment when it has none), and its expectation's type word dispatches 'stage <type> ensure' (lifting: macro to the loader's macro records, byte and string to a comment); the value of a secret expectation (the hash of a sentinel answer) is not handed on: the line carries <redacted> in its place
 # @group   foundation
+# @secret  the hash of a sentinel answer: in no emitted line (<redacted>)
 # @internal
 # @example elebake stage gate ensure daily-v1 earlboot fish_0
 # @see     stage claim diagnose ensure
@@ -233,6 +234,7 @@ ___stage_gate_ensure3() {
         while read -r claim; do
                 read -r measurement diagnose publish expectation 2>/dev/null < "$ELEBAKE_BASE/foundation/claims/$claim"
                 read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$expectation"
+                secret_expectation "$expectation" && type=string value='<redacted>'
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage measurement exists in '$2' '$1' '$measurement'"
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage claim diagnose ensure '$1' '$2' '$diagnose'"
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage $type ensure '$1' '$2' '$value'"
@@ -513,14 +515,16 @@ ___stage_demands2() {
 
 #@help __stage_expectation_demands2
 # @command stage expectation demands <stage> <expectation>
-# @summary The record's type word dispatches: 'stage <type> demands <stage> <value>' -- macro demands the baseline of the macro record that defines it, byte, sha256 and string demand none (lifting)
+# @summary The record's type word dispatches: 'stage <type> demands <stage> <value>' -- macro demands the baseline of the macro record that defines it, byte, sha256 and string demand none (lifting); the value of a secret expectation (the hash of a sentinel answer) is not handed on: the line carries <redacted> in its place
 # @group   foundation
+# @secret  the hash of a sentinel answer: in no emitted line (<redacted>)
 # @internal
 # @see     stage macro demands
 #@end
 __stage_expectation_demands2() {
         local type="" label="" value=""
         read -r type label value 2>/dev/null < "$ELEBAKE_BASE/foundation/expectations/$2"
+        secret_expectation "$2" && type=string value='<redacted>'
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage $type demands '$1' '$value'"
 }
 
@@ -987,7 +991,7 @@ ___stage_phase_show1() {
         ref=$(sed -n 1p "$ELEBAKE_BASE/stage/$1/checkout" 2>/dev/null)
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage check stage '$1'"
         printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage checkout exists '$1'"
-        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'phase catalog of stage $1 (checkout: ${ref:--})'"
+        printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" log 'phase catalog of stage $1 (checkout: $(optional_get_or_else ref '-'))'"
         for c in $ELEBAKE_CONTAINERS; do
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase show '$c' '$1'"
         done
@@ -1100,10 +1104,11 @@ __stage_phase_policy_insert_check4() {
 #@end
 __stage_phase_policy_place4() {
         local n; n=$(grep -c "" "$ELEBAKE_BASE/stage/$1/phases/$2" 2>/dev/null)
-        if line_pos_ok "$4" "${n:-0}"; then
+        test -n "$n" || n=0
+        if line_pos_ok "$4" "$n"; then
                 printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage phase policy splice '$1' '$2' '$3' '$4'"
         else
-                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy insert: position $4 out of range (1..$((${n:-0} + 1)))'"
+                printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" error 'stage phase policy insert: position $4 out of range (1..$((n + 1)))'"
         fi
 }
 

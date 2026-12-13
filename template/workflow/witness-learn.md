@@ -65,10 +65,12 @@ elebake stage witness show <stage>                              # the anchor lin
 # from the card, come back, compare -- a CHANGED card means the rescue boot
 # imported the pool read-write.
 elebake stage witness check <stage>
-# The whole-card receipt (minutes per card: the entire disk is read): GPT,
-# every partition and the free space after the last one -- a byte written
-# anywhere on the card since the rollout, inside or outside the containers,
-# shows here. The loader never reads it; the report and the owner on
-# suspicion do. Take it with the labels at every rollout.
+# The whole-card receipt (minutes per card): the witness's partition from
+# its first sector to its last and the free space after the last partition
+# of its disk -- a byte written into the container or behind the partitions
+# since the rollout shows here. The ESP and the boot pool partition are not
+# in it (the loader appends to the ESP at every boot); the partition table
+# has its own receipt. The loader never reads it; the report and the owner
+# on suspicion do. Take it with the labels at every rollout.
 elebake stage witness measure full <stage>
 elebake stage witness check full <stage>

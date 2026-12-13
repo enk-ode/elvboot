@@ -16,7 +16,8 @@
 set -u
 
 # Test base directory
-TEST_BASE_DIR="${TMPDIR:-/tmp}/elebake-unit-test.$$"
+[ "${TMPDIR+set}" = set ] || TMPDIR=/tmp
+TEST_BASE_DIR="$TMPDIR/elebake-unit-test.$$"
 TEST_SCRIPT="./elebake.sh"
 
 # Options: --maxprocs N runs the test functions in parallel (xargs -P N).
@@ -35,18 +36,20 @@ done
 # function there instead used to bootstrap every sandbox with a profile that
 # does not exist -- an empty .env, and a run drowning in failures that have
 # nothing to do with the tests named. Rejected here, by name.
-case "${1:-}" in
+TEST_PROFILE=minimal
+[ $# -lt 1 ] || TEST_PROFILE=$1
+case "$TEST_PROFILE" in
   -*) echo "unknown option: $1" >&2
       echo "usage: $0 [--maxprocs N] [<profile>] [keep] [<test names...>]" >&2
       exit 2 ;;
 esac
-TEST_PROFILE="${1:-minimal}"
 if [ ! -f "$(dirname "$0")/template/environment/ELEBAKE_PROFILE_$(echo "$TEST_PROFILE" | tr '[:lower:]' '[:upper:]')" ]; then
   echo "unknown profile: $TEST_PROFILE" >&2
   echo "available: $(ls "$(dirname "$0")"/template/environment/ELEBAKE_PROFILE_* | sed 's|.*PROFILE_||' | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')" >&2
   exit 2
 fi
-KEEP_DATABASES="${2:-false}"
+KEEP_DATABASES=false
+[ $# -lt 2 ] || KEEP_DATABASES=$2
 [ $# -ge 1 ] && shift
 [ $# -ge 1 ] && shift
 ALL_TESTS=$(grep -o '^test_[a-z_0-9]*()' "$0" | sed 's/()$//' | tr '\n' ' ')
@@ -80,7 +83,7 @@ fail() { TESTS_FAILED=$((TESTS_FAILED + 1)); echo "${COLOR_RED}✗${COLOR_RESET}
 test_header() {
   TESTS_RUN=$((TESTS_RUN + 1))
   echo ""
-  echo "${COLOR_BLUE}TEST ${TESTS_RUN}:${COLOR_RESET} $* [db: ${TEST_DIR:-}]"
+  echo "${COLOR_BLUE}TEST ${TESTS_RUN}:${COLOR_RESET} $* [db: $TEST_DIR]"
 }
 
 # test_setup - fresh sandbox DB per test. Terminal interpreter pinned to sh
@@ -114,6 +117,21 @@ test_setup() {
 run_elebake() { local out rc; out=$(ELEBAKE_BASE="$TEST_DIR" "$TEST_SCRIPT" "$@" 2>&1); rc=$?; printf '%s\n' "$out"; return $rc; }
 # run_elvboot -- the report harness against the same test database
 run_elvboot() { local out rc; out=$(ELEBAKE_BASE="$TEST_DIR" "$(dirname "$TEST_SCRIPT")/elvboot.sh" "$@" 2>&1); rc=$?; printf '%s\n' "$out"; return $rc; }
+# unit_keep <basename> <value> -- 'secret add' the way a user does it: one
+# line on stdin (here from a builtin printf, so no process carries the value).
+unit_keep() { printf '%s\n' "$2" | run_elebake secret add "$1" > /dev/null 2>&1; }
+# unit_secret_baseline <stage> <MACRO> <type> <value> -- a secret baseline the
+# way a user sets one: kept by 'secret add', named in 'stage baseline add'.
+unit_secret_baseline() {
+  unit_keep "unit-$2" "$4"
+  run_elebake stage baseline add "$1" "$2" "$3" "unit-$2"
+}
+# unit_secret_kenv <stage> <key> <value> -- a secret kenv record the way a
+# user sets one: kept by 'secret add', named in 'stage kenv add'.
+unit_secret_kenv() {
+  unit_keep "unit-$2" "$3"
+  run_elebake stage kenv add "$1" "$2" "unit-$2"
+}
 # unit_attest_key <record> -- generate a throwaway OpenPGP key in a home
 # short enough for gpg-agent's socket, register it in the test database and
 # pin it as the archive attest key. Sets UNIT_GNUPGHOME and UNIT_FPR.
@@ -130,11 +148,13 @@ unit_attest_key() {
   run_elebake setenv ELEBAKE_ARCHIVE_ATTEST_KEY "$1" > /dev/null
   return 0
 }
-# unit_signed_dump <file> <body...> -- write a Version-2 dump with the given
-# body lines and attest it with the pinned key (unit_attest_key first)
+# unit_signed_dump <file> <body...> -- write a Version-3 dump with the given
+# body lines and attest it with the pinned key (unit_attest_key first). The
+# serial is UNIT_SERIAL: 1, or what a caller names in front of the call.
+UNIT_SERIAL=1
 unit_signed_dump() {
   local f="$1"; shift
-  { printf '# elebake database dump\n# Version: 2\n# Serial: %s\n# Strategy: complete\n' "${UNIT_SERIAL:-1}"
+  { printf '# elebake database dump\n# Version: 3\n# Serial: %s\n# Strategy: complete\n' "$UNIT_SERIAL"
     for l; do printf '%s\n' "$l"; done; } > "$f"
   run_elebake attest "$f" "$(head -1 "$TEST_DIR/.env/local/ELEBAKE_ARCHIVE_ATTEST_KEY")" > /dev/null 2>&1
 }
@@ -308,6 +328,211 @@ test_stage_add_idempotent() {
   fi
 }
 
+test_stage_add_parent() {
+  test_header "stage add <stage> <parent>: the parent's dump, written for the new name and replayed"
+  test_setup
+  run_elebake stage add unitp > /dev/null 2>&1
+  local p="$TEST_DIR/stage/unitp" c="$TEST_DIR/stage/unitc" out
+  run_elebake gate add unitgate > /dev/null 2>&1
+  run_elebake policy add guard-one unitgate > /dev/null 2>&1
+  run_elebake policy add guard-two unitgate > /dev/null 2>&1
+  run_elebake stage phase policy append unitp PHASE_BOOT guard-one > /dev/null 2>&1
+  run_elebake stage kenv add unitp loader.trust.tpm.code.handle 0x81000010 > /dev/null 2>&1
+  run_elebake stage baseline add unitp LOADER_TRUST_X string digest > /dev/null 2>&1
+  run_elebake stage filter add unitp loader.efi > /dev/null 2>&1
+  run_elebake stage prerequisites add unitp exist /boot/lua/core.lua > /dev/null 2>&1
+  run_elebake pem add somekey /nonexistent/k /nonexistent/c > /dev/null 2>&1
+  run_elebake stage sign key unitp pem somekey > /dev/null 2>&1
+  mkdir -p "$p/boot/keys" "$p/obj/x" "$p/hooks" "$p/work-target" "$p/witness-receipts"
+  echo "conf" > "$p/boot/loader.conf"; echo "key" > "$p/boot/keys/k"
+  echo "abc123" > "$p/checkout"; echo "built" > "$p/obj/x/o"; echo "gen" > "$p/hooks/earlboot"
+  echo "receipt" > "$p/witness-receipts/r"; echo "old" > "$p/backup/b"
+  ln -s "$p/work-target" "$p/work"
+  out=$(run_elebake stage add unitc unitp 2>&1)
+  if [ -L "$TEST_DIR/stage/unitc" ] && [ "$(readlink "$TEST_DIR/stage/unitc")" != "$(readlink "$TEST_DIR/stage/unitp")" ]; then
+    pass "the fork is a record of its own"
+  else
+    fail "no fork: $out"
+  fi
+  if diff -r "$p/phases" "$c/phases" > /dev/null 2>&1 && diff -r "$p/kenv" "$c/kenv" > /dev/null 2>&1 \
+     && diff -r "$p/baselines" "$c/baselines" > /dev/null 2>&1 && diff -r "$p/prereqs" "$c/prereqs" > /dev/null 2>&1 \
+     && [ -s "$c/phases/PHASE_BOOT" ] && [ -s "$c/kenv/loader.trust.tpm.code.handle" ] && [ -s "$c/baselines/LOADER_TRUST_X" ] \
+     && [ "$(cat "$c/checkout" 2>/dev/null)" = "abc123" ] && diff "$p/filter" "$c/filter" > /dev/null 2>&1 && [ -s "$c/filter" ] \
+     && [ "$(cat "$c/boot/loader.conf" 2>/dev/null)" = "conf" ] && [ "$(cat "$c/boot/keys/k" 2>/dev/null)" = "key" ]; then
+    pass "phases, leaves, baselines, prerequisites, checkout, filter and the boot tree are the parent's"
+  else
+    fail "records missing in the fork: $out"
+  fi
+  if [ -L "$c/sign-key" ] && [ "$(readlink "$c/sign-key")" = "$(readlink "$p/sign-key")" ]; then
+    pass "the key binding is the parent's"
+  else
+    fail "sign-key: $(readlink "$c/sign-key" 2>&1) / $(readlink "$p/sign-key" 2>&1)"
+  fi
+  if [ ! -e "$c/work" ] && [ ! -L "$c/work" ] && [ ! -e "$c/obj" ] && [ ! -e "$c/hooks" ] && [ ! -e "$c/witness-receipts" ] && [ ! -e "$c/backup/b" ]; then
+    pass "worktree, obj, hooks, receipts and backups stay the parent's"
+  else
+    fail "built or generated parts copied: $(ls "$c" "$c/backup" 2>&1 | tr '\n' ' ')"
+  fi
+  if grep -q "^name=unitc$" "$c/metadata" && ! grep -q "unitp" "$c/metadata"; then
+    pass "the fork carries its own metadata"
+  else
+    fail "metadata: $(cat "$c/metadata" 2>&1)"
+  fi
+  if [ -z "$(ls "$TEST_DIR/.tmp" 2>/dev/null | grep '^fork-')" ]; then
+    pass "the dump file of the fork is gone"
+  else
+    fail "dump file left: $(ls "$TEST_DIR/.tmp")"
+  fi
+  run_elebake stage phase policy append unitc PHASE_BOOT guard-two > /dev/null 2>&1
+  if ! grep -q "guard-two" "$p/phases/PHASE_BOOT" && grep -q "guard-two" "$c/phases/PHASE_BOOT"; then
+    pass "no inheritance: a change in the fork leaves the parent"
+  else
+    fail "the parent changed with the fork: $(cat "$p/phases/PHASE_BOOT" "$c/phases/PHASE_BOOT" 2>&1 | tr '\n' ' ')"
+  fi
+  run_elebake stage kenv add unitp loader.trust.later 1 > /dev/null 2>&1
+  out=$(run_elebake stage add unitc unitp 2>&1)
+  if printf '%s\n' "$out" | grep -q "already exists" && [ ! -e "$c/kenv/loader.trust.later" ]; then
+    pass "second add copies nothing over the fork"
+  else
+    fail "second add: $out"
+  fi
+  if run_elebake stage dump complete unitp 2>&1 | grep -q "stage kenv add 'unitp' 'loader.trust.tpm.code.handle'" \
+     && run_elebake stage dump records unitp unitz 2>&1 | grep -q "stage kenv add 'unitz' 'loader.trust.tpm.code.handle'" \
+     && ! run_elebake stage dump records unitp unitz 2>&1 | grep -q "stage rebuild\|/work\"\|stage add "; then
+    pass "the dump names its own stage, the records dump the name it is written for, without record, work link and rebuild"
+  else
+    fail "dump: $(run_elebake stage dump records unitp unitz 2>&1 | head -20)"
+  fi
+  if run_elebake stage add unitx nosuch 2>&1 | grep -qi "error" && [ ! -L "$TEST_DIR/stage/unitx" ]; then
+    pass "a missing parent is an error, nothing minted"
+  else
+    fail "missing parent not rejected"
+  fi
+  if run_elebake stage add "a/b" unitp 2>&1 | grep -q "invalid stage name"; then
+    pass "an invalid name is rejected before the copy"
+  else
+    fail "invalid name not rejected"
+  fi
+}
+
+test_stage_tpm_code() {
+  test_header "stage tpm seal/probe role code, enroll: the code before the passphrase"
+  test_setup
+  run_elebake stage add unitq > /dev/null 2>&1
+  local k
+  for k in "key.handle 0x81000001" "code.handle 0x81010003" "code.pcrs 0,2,4,7" "measure.pcr 7"; do
+    run_elebake stage kenv add unitq "loader.trust.tpm.${k% *}" "${k#* }" > /dev/null
+  done
+  printf '12345678901234567890123456789012' > "$TEST_DIR/code.bin"
+  if run_elebake stage tpm code pcrs valid unitq 2>&1 | grep -q "not a PCR from 8 to 15 .*: 7"; then
+    pass "a measure register among the firmware's PCRs is refused"
+  else
+    fail "pcrs valid (7): $(run_elebake stage tpm code pcrs valid unitq 2>&1)"
+  fi
+  run_elebake stage kenv drop unitq loader.trust.tpm.measure.pcr > /dev/null
+  run_elebake stage kenv add unitq loader.trust.tpm.measure.pcr 16 > /dev/null
+  if run_elebake stage tpm code pcrs valid unitq 2>&1 | grep -q "not a PCR from 8 to 15 .*: 16"; then
+    pass "a measure register the running system can reset is refused"
+  else
+    fail "pcrs valid (16): $(run_elebake stage tpm code pcrs valid unitq 2>&1)"
+  fi
+  run_elebake stage kenv drop unitq loader.trust.tpm.measure.pcr > /dev/null
+  run_elebake stage kenv add unitq loader.trust.tpm.measure.pcr 12 > /dev/null
+  if run_elebake stage tpm code pcrs valid unitq 2>&1 | grep -q "does not name the measure register 12"; then
+    pass "a list without the measure register is refused"
+  else
+    fail "pcrs valid (list): $(run_elebake stage tpm code pcrs valid unitq 2>&1)"
+  fi
+  run_elebake stage kenv drop unitq loader.trust.tpm.code.pcrs > /dev/null
+  run_elebake stage kenv add unitq loader.trust.tpm.code.pcrs 0,2,4,7,12 > /dev/null
+  run_elebake stage kenv add unitq loader.trust.tpm.cap.pcr 12 > /dev/null
+  if run_elebake stage tpm code pcrs valid unitq 2>&1 | grep -q "is the cap PCR (12)"; then
+    pass "the cap PCR is refused as the measure register"
+  else
+    fail "pcrs valid (cap): $(run_elebake stage tpm code pcrs valid unitq 2>&1)"
+  fi
+  run_elebake stage kenv drop unitq loader.trust.tpm.cap.pcr > /dev/null
+  run_elebake stage kenv add unitq loader.trust.tpm.cap.pcr 14 > /dev/null
+  if ! run_elebake stage tpm code pcrs valid unitq 2>&1 | grep -q "Error"; then
+    pass "0,2,4,7,12 with the register 12 is accepted"
+  else
+    fail "pcrs valid (good): $(run_elebake stage tpm code pcrs valid unitq 2>&1)"
+  fi
+  if run_elebake stage tpm code unlock valid unitq 2>&1 | grep -q "has no LOADER_TRUST_UNLOCK_SECRET of 64 hex"; then
+    pass "without the unlock baseline nothing is sealed"
+  else
+    fail "unlock valid: $(run_elebake stage tpm code unlock valid unitq 2>&1)"
+  fi
+  unit_secret_baseline unitq LOADER_TRUST_UNLOCK_SECRET string a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf > /dev/null 2>&1
+  if ! run_elebake stage tpm code unlock valid unitq 2>&1 | grep -q "Error"; then
+    pass "the unlock baseline of 64 hex characters is accepted"
+  else
+    fail "unlock valid (good): $(run_elebake stage tpm code unlock valid unitq 2>&1)"
+  fi
+  if run_elebake stage tpm seal unitq code "$TEST_DIR/code.bin" 2>&1 | grep -q "not a mount point" \
+     && run_elebake stage tpm probe unitq code "$TEST_DIR/code.bin" 2>&1 | grep -q "not a mount point"; then
+    pass "seal and probe of the role code stop at the checks"
+  else
+    fail "seal code: $(run_elebake stage tpm seal unitq code "$TEST_DIR/code.bin" 2>&1)"
+  fi
+  if run_elebake stage tpm seal read role code unitq 2>&1 | grep -q "no auth value"; then
+    pass "the code object has no passphrase to read"
+  else
+    fail "seal read role code: $(run_elebake stage tpm seal read role code unitq 2>&1)"
+  fi
+  local o; o=$(run_elebake stage tpm policy make role code unitq)
+  if printf '%s\n' "$o" | grep -q 'bank=$(kenv -q loader.trust.tpm.code.bank) || exit 1' \
+     && printf '%s\n' "$o" | grep -q "tpm2_policypcr --session=session.ctx --pcr-list='sha256:0,2,4,7,12' --policy=code.policy \"\$bank\""; then
+    pass "policy make role code renders PolicyPCR over the list against this boot's bank"
+  else
+    fail "policy make code: $o"
+  fi
+  o=$(run_elebake stage tpm seal object role code unitq "$TEST_DIR/code.bin")
+  if printf '%s\n' "$o" | grep -q "policy=code.policy \"\$bank\"" \
+     && printf '%s\n' "$o" | grep -q "tpm2_create --parent-context='0x81000001' --policy=code.policy --sealing-input=code.input" && ! printf '%s\n' "$o" | grep -q "key-auth" \
+     && printf '%s\n' "$o" | grep -q "evictcontrol --hierarchy=o --object-context=code.ctx '0x81010003'" \
+     && printf '%s\n' "$o" | grep -q "rm -P code.input" && ! printf '%s\n' "$o" | grep -q "a0a1a2a3"; then
+    pass "seal object role code renders the policy, then create without an auth value and the persist; the unlock value is read at run time, not rendered"
+  else
+    fail "seal object code: $o"
+  fi
+  o=$(run_elebake stage tpm seal object code unitq "$TEST_DIR/code.bin" | sed -n '/^umask/,/^\[ /p')
+  if (cd "$TEST_DIR" && sh -c "$o" && [ "$(od -An -tx1 -v code.input | tr -d ' \n')" = "3132333435363738393031323334353637383930313233343536373839303132a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf" ]); then
+    pass "the sealed input is the secret, then the unlock value: 64 bytes"
+  else
+    fail "sealed input: $(od -An -tx1 -v "$TEST_DIR/code.input" 2>&1 | tr -d ' \n')"
+  fi
+  rm -f "$TEST_DIR/code.input"
+  o=$(run_elebake stage tpm probe policy code unitq)
+  if printf '%s\n' "$o" | grep -q "tpm2_readpublic --object-context='0x81010003'" && printf '%s\n' "$o" | grep -q "policy-code-differs"; then
+    pass "probe policy code compares the object's policy with code.policy"
+  else
+    fail "probe policy code: $o"
+  fi
+  o=$(run_elebake stage tpm probe digits "$TEST_DIR/code.bin")
+  local d59 d2e9
+  d59=$(sh -c "date() { echo 59; }; $o" 2>&1); d2e9=$(sh -c "date() { echo 2000000000; }; $o" 2>&1)
+  if [ "$d59" = "code 119 246" ] && [ "$d2e9" = "code 698 825" ]; then
+    pass "probe digits computes the RFC 6238 SHA256 vectors (59 s, 2000000000 s)"
+  else
+    fail "probe digits: '$d59' '$d2e9' / $o"
+  fi
+  run_elebake setenv ELEBAKE_INTERPRETER_stage_tpm_enroll_show cat > /dev/null
+  o=$(run_elebake stage tpm enroll show unitq "$TEST_DIR/code.bin" | sed "s|/dev/tty|$TEST_DIR/tty|g")
+  : > "$TEST_DIR/tty"; sh -c "$o"
+  if [ "$(cat "$TEST_DIR/tty")" = "otpauth://totp/elvboot:unitq?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&issuer=elvboot&algorithm=SHA256&digits=6&period=30" ]; then
+    pass "enroll shows the secret as base32 in an otpauth URI (SHA256, 6 digits, 30 s)"
+  else
+    fail "enroll: $(cat "$TEST_DIR/tty") / $o"
+  fi
+  printf 'x' > "$TEST_DIR/short.bin"
+  if run_elebake stage tpm enroll unitq "$TEST_DIR/short.bin" 2>&1 | grep -q "not 32 bytes"; then
+    pass "enroll refuses a secret file that is not 32 bytes"
+  else
+    fail "enroll short: $(run_elebake stage tpm enroll unitq "$TEST_DIR/short.bin" 2>&1)"
+  fi
+}
+
 test_stage_filter_roundtrip() {
   test_header "stage filter: add is idempotent, remove validates"
   test_setup
@@ -446,8 +671,8 @@ test_dump_version_header() {
   test_header "database dump carries the format version"
   test_setup
   local out; out=$(run_elebake dump)
-  if printf '%s\n' "$out" | grep -q "^# Version: 2\$"; then
-    pass "dump header has '# Version: 2'"
+  if printf '%s\n' "$out" | grep -q "^# Version: 3\$"; then
+    pass "dump header has '# Version: 3'"
   else
     fail "version line missing"
   fi
@@ -1001,6 +1226,58 @@ test_environment_scan_ignores_stray_files() {
   fi
 }
 
+test_environment_unset_variable_stops() {
+  test_header "environment - a variable the database lacks stops the call by name; environment init brings it back; empty is a value"
+  test_setup
+  local output rc bin="$(dirname "$TEST_SCRIPT")/elebake-binary.sh"
+  rm -f "$TEST_DIR/.env/default/ELEBAKE_KERNCONF"
+  rc=0; output=$(run_elebake stage list 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$output" | grep -q "CRITICAL: variable ELEBAKE_KERNCONF is not set"; then
+    pass "stage list on a database without ELEBAKE_KERNCONF: stopped, the variable named"
+  else
+    fail "stage list ran on a database that lacks a variable of its profile (exit $rc): $(printf '%s\n' "$output" | head -3 | tr '\n' ' ')"
+  fi
+  if printf '%s\n' "$output" | grep -q "# stages"; then
+    fail "stage list printed its table in spite of the missing variable"
+  else
+    pass "nothing ran in place of the stopped call"
+  fi
+  rc=0; output=$(sh "$bin" "$TEST_DIR" stage list 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$output" | grep -q "CRITICAL: variable ELEBAKE_KERNCONF is not set"; then
+    pass "the binary runner stops the same way"
+  else
+    fail "the binary runner ran on the incomplete database (exit $rc): $(printf '%s\n' "$output" | head -3 | tr '\n' ' ')"
+  fi
+  rc=0; output=$(run_elebake help 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "CRITICAL"; then
+    pass "help needs no database and still answers"
+  else
+    fail "help stopped on the incomplete database (exit $rc)"
+  fi
+  run_elebake environment init "$TEST_PROFILE" > /dev/null 2>&1 || true
+  rc=0; output=$(run_elebake stage list 2>&1) || rc=$?
+  if [ -f "$TEST_DIR/.env/default/ELEBAKE_KERNCONF" ] && printf '%s\n' "$output" | grep -q "# stages"; then
+    pass "environment init brought the variable back; stage list runs"
+  else
+    fail "after environment init (exit $rc): $(printf '%s\n' "$output" | head -3 | tr '\n' ' ')"
+  fi
+  : > "$TEST_DIR/.env/default/ELEBAKE_KERNCONF"
+  run_elebake environment refresh > /dev/null 2>&1 || true
+  rc=0; output=$(run_elebake stage list 2>&1) || rc=$?
+  if printf '%s\n' "$output" | grep -q "# stages" && ! printf '%s\n' "$output" | grep -q "CRITICAL"; then
+    pass "an empty variable is set: the call runs"
+  else
+    fail "an empty variable stopped the call (exit $rc): $(printf '%s\n' "$output" | head -3 | tr '\n' ' ')"
+  fi
+  rm -f "$TEST_DIR/.env/default/ELEBAKE_INTERPRETER_stage_list"
+  rc=0; output=$(run_elebake stage list 2>&1) || rc=$?
+  if ! printf '%s\n' "$output" | grep -q "CRITICAL"; then
+    pass "an interpreter pin is asked for, not required: without it the call is not stopped"
+  else
+    fail "a missing pin stopped the call (exit $rc): $(printf '%s\n' "$output" | head -3 | tr '\n' ' ')"
+  fi
+}
+
 test_batch_pin_governs_next_line() {
   test_header "batch: a pin set by one line governs the next line -- process runner and binary runner"
   test_setup
@@ -1065,7 +1342,7 @@ EOF
   else
     fail "nested: rc=$rc a=$(cat "$a" 2>/dev/null) e=$(cat "$TEST_DIR/.env/local/ELEBAKE_UNIT_E" 2>/dev/null)"
   fi
-  got=$(cd "$(dirname "$TEST_SCRIPT")" && ELV_SOURCED=1 ELV_LIBDIR="$PWD" ELEBAKE_BASE="$TEST_DIR" sh -c '. ./elebake-binary.sh; env ELEBAKE_UNIT_X=1 sh -c "printf %s \"\${ELEBAKE_UNIT_X:-}\""; printf " %s" "${ELEBAKE_UNIT_X-unset}"; main environment cache on > /dev/null 2>&1; printf " %s" "$ELEBAKE_CONTEXT_CALL"' 2>/dev/null)
+  got=$(cd "$(dirname "$TEST_SCRIPT")" && ELV_SOURCED=1 ELV_LIBDIR="$PWD" ELEBAKE_BASE="$TEST_DIR" sh -c '. ./elebake-binary.sh; env ELEBAKE_UNIT_X=1 sh -c "printf %s \"\$ELEBAKE_UNIT_X\""; if [ "${ELEBAKE_UNIT_X+set}" = set ]; then printf " %s" "$ELEBAKE_UNIT_X"; else printf " unset"; fi; main environment cache on > /dev/null 2>&1; printf " %s" "$ELEBAKE_CONTEXT_CALL"' 2>/dev/null)
   if [ "$got" = "1 unset ___environment_cache_on0" ]; then
     pass "env binds for the call and drops after; the context call after a nested call is the caller's"
   else
@@ -1361,7 +1638,7 @@ ref_build_env_args_full() {
   # Called by "environment cache on" to generate cache content
 
   # Return in-memory cached value if available (passed through env -)
-  if [ -n "${ELEBAKE_CACHE_ENV_ARGS:-}" ]; then
+  if [ -n "$ELEBAKE_CACHE_ENV_ARGS" ]; then
     echo "$ELEBAKE_CACHE_ENV_ARGS"
     return 0
   fi
@@ -1447,11 +1724,12 @@ ref_build_env_args_template() {
 }
 ref_to_function_call() {
   # First argument is the function list (mandatory)
-  local functions="${1:-}"
+  local functions="$1"
   shift
 
-  local curr="${1:-}"
-  local next="${2:-}"
+  local curr="" next=""
+  [ $# -lt 1 ] || curr=$1
+  [ $# -lt 2 ] || next=$2
 
   # Command words may use hyphens (e.g. `stage sign key`), but shell function and
   # variable names cannot. Normalize the command token to underscores for
@@ -1577,7 +1855,8 @@ ref_lookup_interpreter() {
   # Example: ELEBAKE_INTERPRETER_getenv1
   local mangled_with_arity=$(echo "$function_name" | sed 's/^_*//')
   local interp_var_arity="ELEBAKE_INTERPRETER_${mangled_with_arity}"
-  local override_arity=$(eval echo "\${${interp_var_arity}:-}")
+  local override_arity=""
+  ! eval "[ \"\${${interp_var_arity}+set}\" = set ]" || override_arity=$(eval echo "\$${interp_var_arity}")
 
   if [ -n "$override_arity" ]; then
     echo "$override_arity"
@@ -1588,7 +1867,8 @@ ref_lookup_interpreter() {
   # Example: ELEBAKE_INTERPRETER_getenv
   local mangled=$(echo "$function_name" | sed 's/^_*//; s/[0-9]$//')
   local interp_var="ELEBAKE_INTERPRETER_${mangled}"
-  local override=$(eval echo "\${${interp_var}:-}")
+  local override=""
+  ! eval "[ \"\${${interp_var}+set}\" = set ]" || override=$(eval echo "\$${interp_var}")
 
   if [ -n "$override" ]; then
     echo "$override"
@@ -1784,6 +2064,51 @@ test_stage_inventory() {
     pass "list is sorted, make renders the set sorted and comma-joined, an empty set renders nothing"
   else
     fail "list/make: $(run_elebake stage inventory list unitinv acpi | tr '\n' ' ') / $(run_elebake stage inventory make unitinv)"
+  fi
+  printf 'loader.trust.list.images.1="fv/1a2b3c4d~2:4096:33333333"\n' >> "$rec/20260912T092127"
+  if run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~2' | grep -q "added to the images set" \
+     && run_elebake stage inventory make unitinv | grep -q 'CFLAGS+= -DLOADER_TRUST_IMAGES_SET=\\"fv/1a2b3c4d,fv/1a2b3c4d~2\\"' \
+     && run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~3' | grep -q "no imported record lists fv/1a2b3c4d~3" \
+     && run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~' | grep -q "<a>/<b>" \
+     && run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~0' | grep -q "<a>/<b>" \
+     && run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~2~3' | grep -q "<a>/<b>" \
+     && run_elebake stage inventory add unitinv images 'fv~2/1a2b3c4d' | grep -q "<a>/<b>"; then
+    pass "add: an identity the firmware shows more than once goes into the set under its ordinal, a malformed ordinal does not"
+  else
+    fail "add ordinal: $(run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~2'; run_elebake stage inventory make unitinv; run_elebake stage inventory add unitinv images 'fv/1a2b3c4d~0')"
+  fi
+  local mk; mk=$(run_elebake stage inventory make unitinv)
+  if printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_ACPI_KNOWN=\\"FACP/-,PHAT/-,SSDT/SaSsdt\\"$' \
+     && printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_EFIVARS_KNOWN=\\"8be4df61/BootOrder,c94f8c4d/MemoryConfig,ea1fcaee/MotherBoardHealth\\"$' \
+     && printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_IMAGES_KNOWN=\\"file/BOOTX64.EFI,fv/1a2b3c4d,fv/1a2b3c4d~2\\"$'; then
+    pass "make: per kind the known list, every identity any record listed -- in the set or not -- for the loader's foreign counts"
+  else
+    fail "make known: $mk"
+  fi
+  cp "$rec/20260912T092127" "$TEST_DIR/record.keep"
+  printf '%s\n' 'loader.trust.list.acpi.1="X;id;/Foo:36:12345678,$(id)/Bar:36:12345678,ASF!/Baz:36:12345678,a b/c:36:12345678,OK__/Fine:36:12345678"' >> "$rec/20260912T092127"
+  mk=$(run_elebake stage inventory make unitinv)
+  if printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_ACPI_KNOWN=\\"FACP/-,OK__/Fine,PHAT/-,SSDT/SaSsdt\\"$' \
+     && run_elebake stage inventory add unitinv acpi 'X;id;/Foo' | grep -q "<a>/<b>" \
+     && run_elebake stage inventory add unitinv acpi 'ASF!/Baz' | grep -q "<a>/<b>" \
+     && run_elebake stage inventory add unitinv acpi OK__/Fine | grep -q "added to the acpi set"; then
+    pass "make: a record's entry outside the identity form -- a record is a file of the running system, the line is read by make and the shell -- reaches neither the known list nor a set"
+  else
+    fail "make known, form: $mk / $(run_elebake stage inventory add unitinv acpi 'X;id;/Foo')"
+  fi
+  run_elebake stage inventory drop unitinv acpi OK__/Fine > /dev/null
+  cp "$TEST_DIR/record.keep" "$rec/20260912T092127"
+  printf 'loader.trust.list.efivars.1="8be4df61/ConOut:7:30:abababab"\n' >> "$rec/20260912T034417"
+  printf 'loader.trust.list.efivars.1="8be4df61/ConOut:3:30:abababab"\n' >> "$rec/20260912T092127"
+  show=$(run_elebake stage inventory show unitinv efivars)
+  if printf '%s\n' "$show" | grep -q "^8be4df61/ConOut .* NV,BS  *2/2  ATTRS - .*abababab abababab" \
+     && printf '%s\n' "$show" | grep -q "^8be4df61/BootOrder .* 2/2  same " \
+     && printf '%s\n' "$show" | grep -q "^ea1fcaee/MotherBoardHealth .* 2/2  MOVES " \
+     && ! run_elebake stage inventory stable unitinv efivars | grep -q ConOut \
+     && run_elebake stage inventory stable unitinv efivars | grep -qx 8be4df61/BootOrder; then
+    pass "show efivars: the same value under changed attributes is ATTRS, and not stable -- the set's digest carries the attributes"
+  else
+    fail "show efivars attrs: $show / stable: $(run_elebake stage inventory stable unitinv efivars | tr '\n' ' ')"
   fi
   run_elebake stage inventory drop unitinv acpi SSDT/SaSsdt > /dev/null
   run_elebake stage inventory drop unitinv acpi FACP/- > /dev/null
@@ -2294,8 +2619,8 @@ test_stage_foundation_emitter() {
   else
     fail "baseline demands: $chk2 $(run_elebake stage require unite 2>&1)"
   fi
-  run_elebake stage baseline add unite LOADER_TRUST_RECORD_SALT string 0123456789abcdef > /dev/null 2>&1
-  run_elebake stage baseline add unite LOADER_TRUST_WORD_SECRET string fedcba9876543210 > /dev/null 2>&1
+  unit_secret_baseline unite LOADER_TRUST_RECORD_SALT string 0123456789abcdef > /dev/null 2>&1
+  unit_secret_baseline unite LOADER_TRUST_WORD_SECRET string fedcba9876543210 > /dev/null 2>&1
   if run_elebake stage foundation check unite 2>&1 | grep -q "handover_act: LOADER_TRUST_WORD_SECRET provisioned" \
      && run_elebake stage require unite | grep -q "handover_act: LOADER_TRUST_WORD_SECRET provisioned"; then
     pass "with the baselines both demands are satisfied"
@@ -2520,8 +2845,14 @@ test_filter_strategies() {
 "$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/marker/bootvar
 "$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/backup/a/old.efi
 "$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/work/stand/efi/loader/local/site.mk
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/hooks/earlboot
 FEOF
   run_elebake filter redacted "$coll" "$coll.red" > /dev/null 2>&1
+  if grep -q '# dropped (redacted).*hooks/earlboot' "$coll.red"; then
+    pass "redacted drops the rendered hooks (they hold the word secret and the answer hashes)"
+  else
+    fail "hooks kept: $(grep hooks "$coll.red" 2>&1)"
+  fi
   if grep -q 'boot/loader.efi' "$coll.red" \
      && grep -q '# dropped (redacted).*marker/bootvar' "$coll.red" \
      && grep -q '# dropped (redacted).*backup' "$coll.red" \
@@ -2529,6 +2860,22 @@ FEOF
     pass "redacted drops marker, backup and site.mk -- as auditable comments"
   else
     fail "redaction wrong: $(cat "$coll.red" 2>&1)"
+  fi
+  cat > "$coll.k" <<'FEOF'
+# openpgp k
+"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/keyid
+"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/home/pubring.kbx
+"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/home/private-keys-v1.d/BAIT.key
+"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/home/openpgp-revocs.d/BAIT.rev
+"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/home/secring.gpg
+FEOF
+  run_elebake filter redacted "$coll.k" "$coll.k.red" > /dev/null 2>&1
+  run_elebake filter minimized "$coll.k" "$coll.k.min" > /dev/null 2>&1
+  if [ "$(grep -c '^# dropped (redacted)' "$coll.k.red")" = 3 ] && grep -q '^"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/home/pubring.kbx$' "$coll.k.red" && grep -q '^"$ELEBAKE_ARCHIVE_BASE"/openpgp/k/keyid$' "$coll.k.red" \
+     && ! grep -v '^#' "$coll.k.min" | grep -q -e 'private-keys-v1.d' -e 'openpgp-revocs.d' -e 'secring.gpg'; then
+    pass "redacted and minimized leave the private halves of a GnuPG home inside a key record at home (private-keys-v1.d, openpgp-revocs.d, secring.gpg); the record and the public keyring travel in redacted"
+  else
+    fail "private keyring kept: $(cat "$coll.k.red" "$coll.k.min" 2>&1)"
   fi
   run_elebake filter full "$coll" "$coll.full" > /dev/null 2>&1
   if grep -q 'marker/bootvar' "$coll.full" && ! grep -q 'dropped (redacted)' "$coll.full"; then
@@ -2684,13 +3031,49 @@ test_manifest_verify_and_bundle_pairing() {
   fi
 }
 
+test_restore_format2_lifts_secrets() {
+  test_header "restore of a format-2 dump: the secrets its lines carry as arguments are lifted out file to file, stored under their type, and reach no trace"
+  test_setup
+  unit_attest_key unit-attest || return 0
+  run_elebake stage add unitv > /dev/null 2>&1
+  local d="$TEST_BASE_DIR/v2-$TESTS_RUN.sh" h="" out="" wbait=V2wordBait77aa sbait=V2saltBait88bb
+  h=$(printf '%s' v2saltword | sha256 -q)
+  { printf '# elebake database dump\n# Version: 2\n# Serial: 1\n# Strategy: complete\n'
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add 'unitv' 'LOADER_TRUST_WORD_SECRET' 'string' '$wbait'"
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage baseline add 'unitv' 'LOADER_TRUST_TIME_BOOT_MAX_MS' 'int' '90000'"
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add 'unitv' 'loader.trust.kl.salt' '$sbait'"
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" stage kenv add 'unitv' 'loader.trust.kl.question' 'Do you have fish?'"
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" expectation add 'fish-v2' 'string' 'kl' '$h'"
+    printf '%s\n' "\"\$ELEBAKE_CONTEXT_SCRIPT\" claim add 'fish-v2' 'measure_answer' '-' '-' 'fish-v2'"; } > "$d"
+  run_elebake attest "$d" unit-attest > /dev/null 2>&1
+  out=$(run_elebake restore "$d" 2>&1)
+  if [ "$(cat "$TEST_DIR/stage/unitv/baselines/LOADER_TRUST_WORD_SECRET" 2>/dev/null)" = "string $wbait" ] \
+     && [ "$(cat "$TEST_DIR/stage/unitv/baselines/LOADER_TRUST_TIME_BOOT_MAX_MS" 2>/dev/null)" = "int 90000" ] \
+     && [ "$(cat "$TEST_DIR/stage/unitv/kenv/loader.trust.kl.salt" 2>/dev/null)" = "$sbait" ] \
+     && [ "$(cat "$TEST_DIR/stage/unitv/kenv/loader.trust.kl.question" 2>/dev/null)" = "Do you have fish?" ] \
+     && [ "$(cat "$TEST_DIR/foundation/expectations/fish-v2" 2>/dev/null)" = "secret kl $h" ] \
+     && [ -f "$TEST_DIR/foundation/claims/fish-v2" ]; then
+    pass "a format-2 dump restores: secret baseline, secret kenv leaf and answer hash under the type word secret, public records as they were"
+  else
+    fail "v2 restore: $(printf '%s\n' "$out" | grep -v -e "$wbait" -e "$sbait" -e "$h" | tail -4)"
+  fi
+  if [ -z "$(ls "$TEST_DIR/.tmp/secret" 2>/dev/null)" ] && [ ! -e "$TEST_DIR/replay.in" ] \
+     && ! grep -q -e "$wbait" -e "$sbait" -e "$h" "$TEST_DIR/replay.sh" \
+     && ! printf '%s\n' "$out" | grep -q -e "$wbait" -e "$sbait" -e "$h" \
+     && ! grep -rqs -e "$wbait" -e "$sbait" -e "$h" "$TEST_DIR/.log" "$TEST_DIR/.tmp"; then
+    pass "the lifted values are gone from .tmp/secret, and neither the replay, the output nor a trace carries one"
+  else
+    fail "v2 restore leaves a value: $(grep -rls -e "$wbait" -e "$sbait" -e "$h" "$TEST_DIR" 2>/dev/null | sed "s|$TEST_DIR/||" | tr '\n' ' ')"
+  fi
+}
+
 test_seal_attest_restore_admissibility() {
   test_header "seal/attest/restore: pinned signer, sealed pair, serial floor"
   test_setup
   unit_attest_key unit-attest || return 0
   local d="$TEST_BASE_DIR/adm-$TESTS_RUN.sh" b="$TEST_BASE_DIR/adm-$TESTS_RUN.tar.gz"
   printf 'PAYLOAD\n' > "$b"
-  { printf '# elebake database dump\n# Version: 2\n# Serial: 3\n# Strategy: complete\n'
+  { printf '# elebake database dump\n# Version: 3\n# Serial: 3\n# Strategy: complete\n'
     printf '%s\n' '"$ELEBAKE_CONTEXT_SCRIPT" setenv ELEBAKE_UNIT_ADM yes'; } > "$d"
   local out
   out=$(run_elebake restore "$d" 2>&1)
@@ -2713,7 +3096,7 @@ test_seal_attest_restore_admissibility() {
   run_elebake attest "$d" unit-attest > /dev/null 2>&1
   [ -f "$d.asc" ] && pass "attest signs the dump" || fail "no dump signature"
   local late="$TEST_BASE_DIR/late-$TESTS_RUN.sh"
-  printf '# elebake database dump\n# Version: 2\n# Serial: 1\n' > "$late"
+  printf '# elebake database dump\n# Version: 3\n# Serial: 1\n' > "$late"
   run_elebake attest "$late" unit-attest > /dev/null 2>&1
   if run_elebake seal "$late" "$b" 2>&1 | grep -q "already attested"; then
     pass "sealing after signing is refused (it would invalidate the signature)"
@@ -3058,7 +3441,7 @@ test_stage_baseline_records() {
   test_setup
   run_elebake stage add unitbl > /dev/null 2>&1
   run_elebake stage baseline add unitbl LOADER_TRUST_TIME_BOOT_MAX_MS int 90000 > /dev/null
-  run_elebake stage baseline add unitbl LOADER_TRUST_BOOTLOCK_SECRET string 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 > /dev/null
+  run_elebake stage baseline add unitbl LOADER_TRUST_BOOTLOCK_NOTE string 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 > /dev/null
   run_elebake stage baseline add unitbl LOADER_TRUST_IMAGES_DIGEST digest 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 > /dev/null
   local sid; sid=$(basename "$(readlink "$TEST_DIR/stage/unitbl")")
   if [ "$(cat "$TEST_DIR/.staging/$sid/baselines/LOADER_TRUST_TIME_BOOT_MAX_MS")" = "int 90000" ]; then
@@ -3085,7 +3468,7 @@ test_stage_baseline_records() {
   fi
   local mk; mk=$(run_elebake stage site mk baselines unitbl)
   if printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_TIME_BOOT_MAX_MS=90000$' \
-     && printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_BOOTLOCK_SECRET=\\"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\\"$' \
+     && printf '%s\n' "$mk" | grep -q '^CFLAGS+= -DLOADER_TRUST_BOOTLOCK_NOTE=\\"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\\"$' \
      && printf '%s\n' "$mk" | grep -q "^CFLAGS+= -DLOADER_TRUST_IMAGES_DIGEST='0x9f,0x86,"; then
     pass "site mk baselines renders int bare, string as C string, digest as byte list"
   else
@@ -3096,7 +3479,7 @@ test_stage_baseline_records() {
   else
     fail "baseline show: $(run_elebake stage baseline show unitbl)"
   fi
-  if run_elebake stage dump unitbl | grep -q "stage baseline add 'unitbl' 'LOADER_TRUST_BOOTLOCK_SECRET' 'string' '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'"; then
+  if run_elebake stage dump unitbl | grep -q "stage baseline add 'unitbl' 'LOADER_TRUST_BOOTLOCK_NOTE' 'string' '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'"; then
     pass "stage dump replays the baselines"
   else
     fail "dump replay missing"
@@ -3339,6 +3722,22 @@ test_stage_disks_records() {
   else
     fail "site mk origin hygiene: stdout='$oo' stderr='$oe'"
   fi
+  # the origin from the variables themselves: BootCurrent names Boot0000, its Hard Drive node carries the GPT signature
+  printf '%s\n' '#!/bin/sh' 'case "$*" in' \
+    '*-BootCurrent*) printf "\000\000" ;;' \
+    '*-Boot0000*) printf "\001\000\000\000\056\000\101\000\000\000\004\001\052\000\001\000\000\000\000\010\000\000\000\000\000\000\000\040\003\000\000\000\000\000\100\376\123\202\237\271\361\021\225\255\324\223\220\127\237\245\002\002\177\377\004\000X" ;;' \
+    '*) exit 1 ;;' 'esac' > "$TEST_DIR/bin/efivar"
+  chmod +x "$TEST_DIR/bin/efivar"
+  run_elebake setintp stage_site_mk_origin cat > /dev/null
+  local og; og=$(printf '%s' 8253fe40-b99f-11f1-95ad-d49390579fa5 | sha256 -q | sed 's/\(..\)/0x\1,/g; s/,$//')
+  oo=$(run_elebake stage site mk origin unitdk | PATH="$TEST_DIR/bin:$PATH" sh 2>&1)
+  if [ "$oo" = "CFLAGS.foundation.c += -DLOADER_TRUST_ORIGIN_DIGEST='$og'" ] && ! run_elebake stage site mk origin unitdk | grep -q efibootmgr; then
+    pass "site mk origin reads BootCurrent and its Boot#### through efivar and hashes the GPT GUID of the Hard Drive node (no efibootmgr)"
+  else
+    fail "site mk origin through efivar: $oo"
+  fi
+  rm -f "$TEST_DIR/bin/efivar"
+  run_elebake setintp stage_site_mk_origin sh > /dev/null
   local smk="$TEST_DIR/.staging/$sid/site.mk"
   run_elebake setintp stage_site_mk_place cat > /dev/null
   printf '# header\nCFLAGS.foundation.c += -DLOADER_TRUST_KEYS_DIGEST=1\nprintf %s bogus >&2\n' > "$smk.new"
@@ -3492,7 +3891,7 @@ test_gate_add_plain() {
 }
 
 test_stage_baseline_prompt() {
-  test_header "stage baseline prompt: a hidden line becomes a string baseline (its sha256), the hash file is consumed, the macro name is checked"
+  test_header "stage baseline prompt: a hidden line becomes a string baseline (its key), by name: the key is kept under .tmp/secret, 'stage baseline secret add' takes it and it is removed, the macro name is checked"
   test_setup
   run_elebake stage add unitp > /dev/null 2>&1
   if run_elebake stage baseline prompt unitp bad-name 2>&1 | grep -q "LOADER_TRUST_<NAME>"; then
@@ -3500,30 +3899,217 @@ test_stage_baseline_prompt() {
   else
     fail "name check: $(run_elebake stage baseline prompt unitp bad-name 2>&1)"
   fi
+  if run_elebake stage baseline prompt unitp LOADER_TRUST_UNLOCK_SECRET 2>&1 | grep -q "LOADER_TRUST_RECORD_SALT"; then
+    pass "the prompt refuses without the record salt the derivation needs"
+  else
+    fail "salt check: $(run_elebake stage baseline prompt unitp LOADER_TRUST_UNLOCK_SECRET 2>&1 | tail -3)"
+  fi
+  unit_secret_baseline unitp LOADER_TRUST_RECORD_SALT string 0123456789abcdef0123456789abcdef > /dev/null 2>&1
   run_elebake setintp stage_baseline_prompt_read cat > /dev/null
-  if run_elebake stage baseline prompt read unitp LOADER_TRUST_UNLOCK_SECRET 2>&1 | grep -q "no record salt in stage unitp"; then
-    pass "the read refuses without the record salt the derivation needs"
+  local script; script=$(run_elebake stage baseline prompt read unitp LOADER_TRUST_UNLOCK_SECRET)
+  if printf '%s\n' "$script" | grep -q 'openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -md sha512 -S "\$s" -pass stdin -P' \
+     && printf '%s\n' "$script" | grep -q "read -r x s < '$TEST_DIR/stage/unitp/baselines/LOADER_TRUST_RECORD_SALT'"; then
+    pass "the read derives PBKDF2-HMAC-SHA512 (the loader's pkcs5v2), the word on stdin, the salt read from the record by the running script"
   else
-    fail "salt check: $(run_elebake stage baseline prompt read unitp LOADER_TRUST_UNLOCK_SECRET 2>&1 | head -2)"
+    fail "prompt read: $(printf '%s\n' "$script" | tail -2)"
   fi
-  run_elebake stage baseline add unitp LOADER_TRUST_RECORD_SALT string 0123456789abcdef0123456789abcdef > /dev/null 2>&1
-  if run_elebake stage baseline prompt read unitp LOADER_TRUST_UNLOCK_SECRET | grep -q "openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -md sha512 -S '3031323334353637' -pass stdin -P"; then
-    pass "the read derives PBKDF2-HMAC-SHA512 (the loader's pkcs5v2) under the first eight bytes of the record salt, the word on stdin"
+  if ! printf '%s\n' "$script" | grep -q -e '0123456789abcdef' -e '3031323334353637'; then
+    pass "the script the read prints carries no salt, neither as text nor as hex"
   else
-    fail "prompt read: $(run_elebake stage baseline prompt read unitp LOADER_TRUST_UNLOCK_SECRET | tail -2)"
+    fail "the read script embeds the salt"
   fi
-  mkdir -p "$TEST_DIR/.tmp/prompt" && printf '%s\n' 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 > "$TEST_DIR/.tmp/prompt/unitp-LOADER_TRUST_UNLOCK_SECRET"
-  run_elebake stage baseline prompt store unitp LOADER_TRUST_UNLOCK_SECRET > /dev/null
+  mkdir -p "$TEST_DIR/.tmp/secret" && chmod 0700 "$TEST_DIR/.tmp/secret"
+  ( umask 077; printf '%s\n' 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 > "$TEST_DIR/.tmp/secret/prompt-unitp-LOADER_TRUST_UNLOCK_SECRET" )
+  run_elebake stage baseline secret add unitp LOADER_TRUST_UNLOCK_SECRET string prompt-unitp-LOADER_TRUST_UNLOCK_SECRET > /dev/null
   if [ "$(cat "$TEST_DIR/stage/unitp/baselines/LOADER_TRUST_UNLOCK_SECRET" 2>/dev/null)" = "string 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" ] \
-     && [ ! -f "$TEST_DIR/.tmp/prompt/unitp-LOADER_TRUST_UNLOCK_SECRET" ]; then
-    pass "the hash becomes the string baseline and the file is consumed"
+     && [ ! -f "$TEST_DIR/.tmp/secret/prompt-unitp-LOADER_TRUST_UNLOCK_SECRET" ]; then
+    pass "the kept key becomes the string baseline by name and is removed"
   else
-    fail "prompt store: $(cat "$TEST_DIR/stage/unitp/baselines/LOADER_TRUST_UNLOCK_SECRET" 2>&1)"
+    fail "prompt store: $(ls "$TEST_DIR/.tmp/secret" "$TEST_DIR/stage/unitp/baselines" 2>&1)"
   fi
-  if run_elebake stage baseline prompt store unitp LOADER_TRUST_UNLOCK_SECRET 2>&1 | grep -q "no hash"; then
-    pass "without the file the store step errs instead of writing"
+  if ! grep -rqs 9f86d081884c7d65 "$TEST_DIR/.log" "$TEST_DIR/.tmp"; then
+    pass "no trace and no scratch file carries the key"
   else
-    fail "store without file: $(run_elebake stage baseline prompt store unitp LOADER_TRUST_UNLOCK_SECRET 2>&1)"
+    fail "the key is in: $(grep -rls 9f86d081884c7d65 "$TEST_DIR/.log" "$TEST_DIR/.tmp" | head -3)"
+  fi
+}
+
+test_stage_baseline_secret_path() {
+  test_header "a secret baseline (*_SECRET, *_DURESS, *_SALT) or kenv leaf (ELEBAKE_KENV_MASK) travels as a path: refused as an argument, named after 'secret add' or made in place, shown redacted, dumped as a bundle file, forked and rendered into site.mk without a trace"
+  test_setup
+  run_elebake stage add units > /dev/null 2>&1
+  local bait=Bait7fa3c1e2d4b5a697 out
+  out=$(run_elebake stage baseline add units LOADER_TRUST_WORD_SECRET string dummy 2>&1)
+  if printf '%s\n' "$out" | grep -q "no such secret at hand" && [ ! -e "$TEST_DIR/stage/units/baselines/LOADER_TRUST_WORD_SECRET" ]; then
+    pass "stage baseline add takes the last argument of a secret macro as a name, never as the value"
+  else
+    fail "secret as argument: $(printf '%s\n' "$out" | tail -2)"
+  fi
+  unit_keep word "$bait"
+  if [ "$(cat "$TEST_DIR/.tmp/secret/word" 2>/dev/null)" = "$bait" ] && [ "$(stat -f %Lp "$TEST_DIR/.tmp/secret/word")" = 600 ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/.tmp/secret")" = 700 ] && [ ! -e "$TEST_DIR/.tmp/secret/.incoming" ]; then
+    pass "secret add keeps one line of stdin under .tmp/secret, mode 0600 in 0700"
+  else
+    fail "secret add: $(ls -la "$TEST_DIR/.tmp/secret" 2>&1)"
+  fi
+  if run_elebake secret add none < /dev/null 2>&1 | grep -q "nothing read from stdin" \
+     && printf 'x\n' | run_elebake secret add ../up 2>&1 | grep -q "the name is letters, digits" \
+     && [ "$(ls -a "$TEST_DIR/.tmp/secret" | tr '\n' ' ')" = ". .. word " ]; then
+    pass "an empty stdin keeps nothing, a name that is none reads nothing"
+  else
+    fail "secret add refusals: $(ls -a "$TEST_DIR/.tmp/secret" 2>&1 | tr '\n' ' ')"
+  fi
+  run_elebake stage baseline add units LOADER_TRUST_WORD_SECRET string word > /dev/null 2>&1
+  if [ "$(cat "$TEST_DIR/stage/units/baselines/LOADER_TRUST_WORD_SECRET" 2>/dev/null)" = "string $bait" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/stage/units/baselines/LOADER_TRUST_WORD_SECRET")" = 600 ] && [ ! -e "$TEST_DIR/.tmp/secret/word" ]; then
+    pass "the named secret moves into the record, mode 0600, and the kept file goes"
+  else
+    fail "baseline by name: $(ls -l "$TEST_DIR/stage/units/baselines" "$TEST_DIR/.tmp/secret" 2>&1)"
+  fi
+  unit_keep word "$bait"
+  if run_elebake stage baseline add units LOADER_TRUST_WORD_SECRET string word 2>&1 | grep -q "unchanged" && [ ! -e "$TEST_DIR/.tmp/secret/word" ]; then
+    pass "the same secret again is a no-op"
+  else
+    fail "re-add: $(ls -a "$TEST_DIR/.tmp/secret" 2>&1 | tr '\n' ' ')"
+  fi
+  unit_keep other other; unit_keep bad 'two words'
+  if run_elebake stage baseline add units LOADER_TRUST_WORD_SECRET string other 2>&1 | grep -q "different value" \
+     && run_elebake stage baseline add units LOADER_TRUST_X_SECRET string bad 2>&1 | grep -q "does not fit the type" \
+     && [ ! -e "$TEST_DIR/stage/units/baselines/LOADER_TRUST_X_SECRET" ]; then
+    pass "a differing secret is refused (immutable), a line that does not fit writes nothing"
+  else
+    fail "refusals: $(run_elebake stage baseline add units LOADER_TRUST_X_SECRET string bad 2>&1 | tail -2)"
+  fi
+  unit_keep stale "$bait"; touch -t 202601010000 "$TEST_DIR/.tmp/secret/stale"
+  out=$(run_elebake secret list 2>&1)
+  if printf '%s\n' "$out" | grep -q "removed: stale" && [ ! -e "$TEST_DIR/.tmp/secret/stale" ] \
+     && printf '%s\n' "$out" | grep -qx "other 0m" && printf '%s\n' "$out" | grep -qx "bad 0m" && ! printf '%s\n' "$out" | grep -q "$bait"; then
+    pass "secret list prunes what is past ELEBAKE_SECRET_LIFETIME and shows name and age, never the value"
+  else
+    fail "secret list: $(printf '%s\n' "$out" | grep -v "$bait" | tail -4)"
+  fi
+  unit_keep stale "$bait"; touch -t 202601010000 "$TEST_DIR/.tmp/secret/stale"
+  unit_keep fresh x
+  if [ ! -e "$TEST_DIR/.tmp/secret/stale" ] && [ -e "$TEST_DIR/.tmp/secret/fresh" ]; then
+    pass "secret add begins with secret prune"
+  else
+    fail "prune in add: $(ls -a "$TEST_DIR/.tmp/secret" 2>&1 | tr '\n' ' ')"
+  fi
+  run_elebake secret drop fresh > /dev/null 2>&1
+  run_elebake secret drop other > /dev/null 2>&1; run_elebake secret drop bad > /dev/null 2>&1
+  if [ "$(ls -a "$TEST_DIR/.tmp/secret" | tr '\n' ' ')" = ". .. " ]; then
+    pass "secret drop removes what no command took"
+  else
+    fail "secret drop: $(ls -a "$TEST_DIR/.tmp/secret" 2>&1 | tr '\n' ' ')"
+  fi
+  run_elebake stage baseline random units LOADER_TRUST_RECORD_SALT 16 > /dev/null 2>&1
+  local salt; salt=$(awk '{ print $2 }' "$TEST_DIR/stage/units/baselines/LOADER_TRUST_RECORD_SALT" 2>/dev/null)
+  if printf '%s\n' "$salt" | grep -qx '[0-9a-f]\{32\}' && [ "$(stat -f %Lp "$TEST_DIR/stage/units/baselines/LOADER_TRUST_RECORD_SALT")" = 600 ]; then
+    pass "random makes 16 bytes as hex in the record, mode 0600"
+  else
+    fail "random: $(ls -l "$TEST_DIR/stage/units/baselines" 2>&1)"
+  fi
+  if run_elebake stage baseline random units LOADER_TRUST_RECORD_SALT 16 2>&1 | grep -q "immutable" \
+     && run_elebake stage baseline random units LOADER_TRUST_Y_SALT 4 2>&1 | grep -q "from 8 to 64"; then
+    pass "random refuses an existing record and a count out of range"
+  else
+    fail "random refusals: $(run_elebake stage baseline random units LOADER_TRUST_Y_SALT 4 2>&1 | tail -2)"
+  fi
+  run_elebake stage baseline add units LOADER_TRUST_TIME_BOOT_MAX_MS int 90000 > /dev/null 2>&1
+  out=$(run_elebake stage baseline show units 2>&1)
+  if printf '%s\n' "$out" | grep -q '^# LOADER_TRUST_WORD_SECRET (string): <redacted>' \
+     && printf '%s\n' "$out" | grep -q 'DLOADER_TRUST_WORD_SECRET=<redacted>' \
+     && printf '%s\n' "$out" | grep -q 'DLOADER_TRUST_TIME_BOOT_MAX_MS=90000'; then
+    pass "show prints a secret redacted, a public value in full"
+  else
+    fail "show: $out"
+  fi
+  out=$(run_elebake dump 2>/dev/null)
+  if printf '%s\n' "$out" | grep -q "stage import 'units' 'baselines' \"\$ELEBAKE_ARCHIVE_BASE/stage/units/baselines/LOADER_TRUST_WORD_SECRET\"" \
+     && printf '%s\n' "$out" | grep -q "stage baseline add 'units' 'LOADER_TRUST_TIME_BOOT_MAX_MS' 'int' '90000'" \
+     && ! printf '%s\n' "$out" | grep -q "baseline add 'units' 'LOADER_TRUST_WORD_SECRET'"; then
+    pass "the dump names a secret record as a file of the bundle, a public one as its command"
+  else
+    fail "dump: $(printf '%s\n' "$out" | grep baseline)"
+  fi
+  run_elebake stage add unitt units > /dev/null 2>&1
+  if cmp -s "$TEST_DIR/stage/units/baselines/LOADER_TRUST_WORD_SECRET" "$TEST_DIR/stage/unitt/baselines/LOADER_TRUST_WORD_SECRET" \
+     && cmp -s "$TEST_DIR/stage/units/baselines/LOADER_TRUST_RECORD_SALT" "$TEST_DIR/stage/unitt/baselines/LOADER_TRUST_RECORD_SALT"; then
+    pass "a fork takes the parent's secret records by path"
+  else
+    fail "fork: $(ls -l "$TEST_DIR/stage/unitt/baselines" 2>&1)"
+  fi
+  local mk="$TEST_DIR/site.mk"
+  run_elebake stage site mk fresh "$mk" > /dev/null 2>&1
+  run_elebake stage site mk secrets units "$mk" > /dev/null 2>&1
+  if grep -q "^CFLAGS+= -DLOADER_TRUST_WORD_SECRET=\\\\\"$bait\\\\\"\$" "$mk.new" && grep -q "^CFLAGS+= -DLOADER_TRUST_RECORD_SALT=\\\\\"$salt\\\\\"\$" "$mk.new" \
+     && [ "$(stat -f %Lp "$mk.new")" = 600 ]; then
+    pass "site mk appends the secrets from their records to a 0600 file"
+  else
+    fail "site mk secrets: $(sed -E 's/(_(SECRET|SALT))=.*/\1=.../' "$mk.new" 2>&1)"
+  fi
+  if run_elebake stage site mk baseline units LOADER_TRUST_WORD_SECRET 2>&1 | grep -q "never travels as an argument" \
+     && ! run_elebake stage site mk baselines units 2>&1 | grep -q "_SECRET\|_SALT"; then
+    pass "the public part of site mk skips the secrets and its lifting refuses one"
+  else
+    fail "site mk baselines: $(run_elebake stage site mk baselines units 2>&1 | sed -E 's/(_(SECRET|SALT))=.*/\1=.../')"
+  fi
+  local kbait=Kbait5e4d3c2b1a09 ksalt
+  out=$(run_elebake stage kenv add units loader.trust.kl.salt abcdef 2>&1)
+  if printf '%s\n' "$out" | grep -q "no such secret at hand" && [ ! -e "$TEST_DIR/stage/units/kenv/loader.trust.kl.salt" ]; then
+    pass "stage kenv add takes the last argument of a key whose leaf is in ELEBAKE_KENV_MASK as a name"
+  else
+    fail "kenv secret as argument: $(printf '%s\n' "$out" | tail -2)"
+  fi
+  run_elebake stage kenv random units loader.trust.kl.salt 16 > /dev/null 2>&1
+  ksalt=$(sed -n 1p "$TEST_DIR/stage/units/kenv/loader.trust.kl.salt" 2>/dev/null)
+  unit_keep ans "$kbait"
+  run_elebake stage kenv add units loader.trust.kl.answer ans > /dev/null 2>&1
+  run_elebake stage kenv add units loader.trust.kl.question "Do you have fish?" > /dev/null 2>&1
+  if printf '%s\n' "$ksalt" | grep -qx '[0-9a-f]\{32\}' && [ "$(cat "$TEST_DIR/stage/units/kenv/loader.trust.kl.answer" 2>/dev/null)" = "$kbait" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/stage/units/kenv/loader.trust.kl.answer")" = 600 ]; then
+    pass "kenv random and kenv add by name write the record, mode 0600"
+  else
+    fail "kenv secrets: $(ls -l "$TEST_DIR/stage/units/kenv" 2>&1)"
+  fi
+  unit_keep ans "$kbait"
+  if run_elebake stage kenv add units loader.trust.kl.answer ans 2>&1 | grep -q "unchanged" \
+     && run_elebake stage kenv random units loader.trust.kl.salt 16 2>&1 | grep -q "immutable"; then
+    pass "the same kenv secret again is a no-op, random refuses an existing record"
+  else
+    fail "kenv re-add: $(ls -a "$TEST_DIR/.tmp/secret" 2>&1 | tr '\n' ' ')"
+  fi
+  out=$(run_elebake stage kenv show units 2>&1)
+  if printf '%s\n' "$out" | grep -q '^# loader.trust.kl.salt="<redacted>"' && printf '%s\n' "$out" | grep -q '^# loader.trust.kl.answer="<redacted>"' \
+     && printf '%s\n' "$out" | grep -q '^# loader.trust.kl.question="Do you have fish?"'; then
+    pass "kenv show prints a secret redacted, a public value in full"
+  else
+    fail "kenv show: $out"
+  fi
+  out=$(run_elebake dump 2>/dev/null)
+  if printf '%s\n' "$out" | grep -q "stage import 'units' 'kenv' \"\$ELEBAKE_ARCHIVE_BASE/stage/units/kenv/loader.trust.kl.salt\"" \
+     && printf '%s\n' "$out" | grep -q "stage kenv add 'units' 'loader.trust.kl.question' 'Do you have fish?'" \
+     && ! printf '%s\n' "$out" | grep -q "kenv add 'units' 'loader.trust.kl.\(salt\|answer\)'"; then
+    pass "the dump names a secret kenv record as a file of the bundle"
+  else
+    fail "dump kenv: $(printf '%s\n' "$out" | grep kenv)"
+  fi
+  local sid; sid=$(basename "$(readlink "$TEST_DIR/stage/units")")
+  mkdir -p "$TEST_DIR/.staging/$sid/boot"
+  printf '# generated by elebake stage loaderconf mk -- do not edit\nloader.trust.kl.answer="Drift0a1b2c3d"\n' > "$TEST_DIR/.staging/$sid/boot/loader.trust.conf"
+  out=$(run_elebake stage loaderconf check units 2>&1)
+  if printf '%s\n' "$out" | grep -q 'loaderconf DRIFT' && printf '%s\n' "$out" | grep -q '< loader.trust.kl.answer="<redacted>"' \
+     && ! printf '%s\n' "$out" | grep -q -e Drift0a1b2c3d -e "$kbait" -e "$ksalt"; then
+    pass "loaderconf check reports drift of a secret without its value"
+  else
+    fail "loaderconf check: $(printf '%s\n' "$out" | sed -E 's/(answer|salt)=.*/\1=.../' | tail -6)"
+  fi
+  rm -f "$TEST_DIR/word" "$mk.new" "$TEST_DIR/ans" "$TEST_DIR/.staging/$sid/boot/loader.trust.conf"
+  local hits; hits=$(grep -rls -e "$bait" -e "$salt" -e "$kbait" -e "$ksalt" -e Drift0a1b2c3d "$TEST_DIR" | grep -v -e '/baselines/LOADER_TRUST_' -e '/kenv/loader\.trust\.')
+  if [ -z "$hits" ]; then
+    pass "every secret is in its record and nowhere else: no trace, no batch file, no scratch"
+  else
+    fail "a secret left its path: $(printf '%s\n' "$hits" | sed "s|$TEST_DIR/||" | head -5)"
   fi
 }
 
@@ -3824,7 +4410,7 @@ test_stage_rescue_family() {
     fail "dump carries observations: $(printf '%s\n' "$out" | grep "snapshot\|media")"
   fi
   local f
-  for f in dataset_create dataset_mount dataset_umount config_copy snapshot_take card_geli card_pool card_setkey \
+  for f in dataset_create dataset_mount dataset_umount config_copy snapshot_take snapshot_destroy card_geli card_pool card_setkey \
            card_attach card_detach card_zero_write send_whole send_increment card_bootfs card_check status_show passphrase_read \
            package_create repo_index package_pkg tool_build user_write local_file import_export import_place import_replay; do
     run_elebake setintp "stage_rescue_$f" cat > /dev/null
@@ -3899,11 +4485,11 @@ test_stage_rescue_family() {
      && run_elebake stage rescue patch add unitr unitp /usr/local/lib/unit/template/rescue/unit-patch.sh root 2>&1 | grep -q "unchanged" \
      && run_elebake stage rescue patch add unitr unitq relative.sh root 2>&1 | grep -q "absolute path" \
      && run_elebake stage rescue patch add unitr unitq /x/y.sh nosuchuser-x 2>&1 | grep -q "no such user" \
-     && run_elebake stage dump rescue unitr | grep -q "stage rescue patch add 'unitr' 'unitp' '/usr/local/lib/unit/template/rescue/unit-patch.sh' 'root'" \
+     && run_elebake stage dump rescue unitr unitr | grep -q "stage rescue patch add 'unitr' 'unitp' '/usr/local/lib/unit/template/rescue/unit-patch.sh' 'root'" \
      && run_elebake stage rescue show unitr | grep -q "patch unitp: /usr/local/lib/unit/template/rescue/unit-patch.sh as root"; then
     pass "patch add: the record '<user>:<script>' (immutable, the script a path in the image), the resource directory .resource/<name> of the database, the dump and show lines"
   else
-    fail "patch add: $(cat "$TEST_DIR/stage/unitr/rescue/patches/unitp" 2>&1) $(run_elebake stage dump rescue unitr | grep patch)"
+    fail "patch add: $(cat "$TEST_DIR/stage/unitr/rescue/patches/unitp" 2>&1) $(run_elebake stage dump rescue unitr unitr | grep patch)"
   fi
   if run_elebake stage rescue patch complete unitr unitp 2>&1 | grep -q "script not in the rescue root" \
      && run_elebake stage rescue patch complete unitr unitz 2>&1 | grep -q "no rescue patch unitz"; then
@@ -4019,7 +4605,7 @@ test_stage_rescue_family() {
   run_elebake stage rescue transient add unitr /etc > /dev/null 2>&1
   if run_elebake stage rescue transient add unitr etc 2>&1 | grep -q "not a absolute path" \
      && grep -qx "/home" "$TEST_DIR/stage/unitr/rescue/transient" && grep -qx "/etc" "$TEST_DIR/stage/unitr/rescue/transient" \
-     && run_elebake stage dump rescue unitr | grep -q "stage rescue transient add 'unitr' '/home'"; then
+     && run_elebake stage dump rescue unitr unitr | grep -q "stage rescue transient add 'unitr' '/home'"; then
     pass "transient add records absolute paths, refuses a relative one, the dump replays them"
   else
     fail "transient add: $(run_elebake stage rescue transient add unitr etc 2>&1 | head -2)"
@@ -4063,6 +4649,19 @@ test_stage_rescue_family() {
   else
     fail "tree check: $r"
   fi
+  local tm tt tc
+  tm=$(printf '%s\n' "$r" | grep -n "^mount -t zfs -o ro 'zcard/ROOT/rescue' '.*/mnt/unitr-rescue-b/root' || exit 1" | cut -d: -f1)
+  tt=$(printf '%s\n' "$r" | grep -n "^trap 'cd /; umount .*/mnt/unitr-rescue-b/root.*' EXIT" | cut -d: -f1)
+  tc=$(printf '%s\n' "$r" | grep -n "^cd '.*/mnt/unitr-rescue-b/root' || exit 1" | cut -d: -f1)
+  if [ -n "$tm" ] && [ -n "$tt" ] && [ -n "$tc" ] && [ "$tm" -lt "$tt" ] && [ "$tt" -lt "$tc" ] \
+     && printf '%s\n' "$r" | grep -q "^trap 'exit 1' INT TERM HUP" \
+     && printf '%s\n' "$r" | sh -n \
+     && ! run_elebake stage rescue verify unitr b 2>&1 | grep -q "card mount\|card umount" \
+     && run_elebake stage rescue card mount unitr b 2>&1 | grep -qi "error"; then
+    pass "tree check mounts the card's root read-only itself and unmounts it by a trap at every way out; verify has no mount step of its own"
+  else
+    fail "tree check mount/trap: $r"
+  fi
   r=$(run_elebake stage rescue passphrase read unitr)
   if printf '%s\n' "$r" | grep -q "stty -echo" && printf '%s\n' "$r" | grep -q "auth-rescue.txt"; then
     pass "passphrase read renders the hidden read into the work directory file"
@@ -4087,6 +4686,24 @@ test_stage_rescue_family() {
     pass "snapshot refuses without a signed baseline"
   else
     fail "snapshot without baseline: $(run_elebake stage rescue snapshot unitr 2>&1 | head -3)"
+  fi
+  r=$(run_elebake stage rescue snapshot drop unitr unitr-20260901T000000Z 2>&1)
+  if printf '%s\n' "$r" | grep -q "zfs destroy -r 'zroot/ROOT/rescue@unitr-20260901T000000Z' || exit 1" \
+     && printf '%s\n' "$r" | grep -q "zfs list -H -t snapshot -d 1 -o name -s creation 'zroot/ROOT/rescue' | tail -1" \
+     && [ "$(printf '%s\n' "$r" | grep -c "zfs destroy")" = 1 ]; then
+    pass "snapshot drop destroys an old snapshot recursively, after the terminal's check that it is not the youngest"
+  else
+    fail "snapshot drop: $r"
+  fi
+  if run_elebake stage rescue snapshot drop unitr unitr-20260927T000000Z 2>&1 | grep -q "is the recorded snapshot" \
+     && ! run_elebake stage rescue snapshot drop unitr unitr-20260927T000000Z 2>&1 | grep -q "zfs destroy" \
+     && run_elebake stage rescue snapshot drop unitr unitr-20260926T000000Z 2>&1 | grep -q "is the receipt of card b" \
+     && ! run_elebake stage rescue snapshot drop unitr unitr-20260926T000000Z 2>&1 | grep -q "zfs destroy" \
+     && run_elebake stage rescue snapshot drop unitr "x'y" 2>&1 | grep -q "named by letters" \
+     && run_elebake stage rescue snapshot drop unitr 'pool/ds@x' 2>&1 | grep -q "named by letters"; then
+    pass "snapshot drop refuses the recorded snapshot, a card's receipt and a name that is no snapshot name"
+  else
+    fail "snapshot drop refusals: $(run_elebake stage rescue snapshot drop unitr unitr-20260927T000000Z 2>&1 | head -3)"
   fi
   if run_elebake stage rescue dataset close unitr 2>&1 | grep -q "not mounted" \
      && run_elebake stage rescue package install unitr 2>&1 | grep -q "not mounted" \
@@ -4242,7 +4859,7 @@ test_stage_tpm_family() {
     fail "secret check: $(run_elebake stage tpm secret readable "$TEST_DIR/short.bin" 2>&1)"
   fi
   head -c 32 /dev/zero > "$TEST_DIR/secret.bin"
-  if run_elebake stage tpm seal check role nobody unitm "$TEST_DIR/secret.bin" 2>&1 | grep -q "role must be owner or duress: nobody" \
+  if run_elebake stage tpm seal check role nobody unitm "$TEST_DIR/secret.bin" 2>&1 | grep -q "role must be owner, duress or code: nobody" \
      && run_elebake stage tpm seal read role nobody unitm 2>&1 | grep -q "role must be" \
      && run_elebake stage tpm seal object role nobody unitm "$TEST_DIR/secret.bin" 2>&1 | grep -q "role must be" \
      && run_elebake stage tpm probe role nobody unitm "$TEST_DIR/secret.bin" 2>&1 | grep -q "role must be"; then
@@ -4600,7 +5217,7 @@ test_container_catalogs_and_binding() {
 }
 
 test_answer_family() {
-  test_header "answer hash add / drop / show: one sentinel answer class as one batch"
+  test_header "answer hash add / drop / show, expectation secret add: one sentinel answer class as one batch, its hash named after secret add"
   test_setup
   run_elebake stage add unitan > /dev/null 2>&1
   fixture_containers unitan
@@ -4616,8 +5233,10 @@ test_answer_family() {
   run_elebake policy trigger add react-note note-pass > /dev/null
   local sid h; sid=$(basename "$(readlink "$TEST_DIR/stage/unitan")")
   h=$(printf '%s' saltword | sha256 -q)
-  run_elebake answer hash add unitan SYSINIT kl fish-1 "$h" react-note > /dev/null 2>&1
-  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-1")" = "string kl $h" ] \
+  unit_keep hash "$h"
+  run_elebake answer hash add unitan SYSINIT kl fish-1 hash react-note > /dev/null 2>&1
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-1")" = "secret kl $h" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-1")" = 600 ] \
      && grep -q "^measure_answer " "$TEST_DIR/foundation/claims/fish-1" \
      && [ "$(cat "$TEST_DIR/foundation/gates/fish_1/claims")" = "fish-1" ] \
      && grep -q "^gate fish_1$" "$TEST_DIR/foundation/policies/fish-1" \
@@ -4632,17 +5251,66 @@ test_answer_family() {
   else
     fail "answer show: $(run_elebake answer show unitan 2>&1)"
   fi
-  if run_elebake answer hash add unitan SYSINIT kl fish-2 deadbeef react-note 2>&1 | grep -q "64 lower-case hex"; then
-    pass "a malformed hash is refused"
+  unit_keep short deadbeef
+  if run_elebake answer hash add unitan SYSINIT kl fish-2 short react-note 2>&1 | grep -q "64 lower-case hex" \
+     && [ ! -e "$TEST_DIR/foundation/expectations/fish-2" ]; then
+    pass "a malformed hash is refused, nothing written"
   else
     fail "malformed hash accepted"
   fi
-  if run_elebake answer hash add unitan SYSINIT kl fish-2 "$h" no-such 2>&1 | grep -q "no such policy"; then
+  unit_keep hash "$h"
+  if run_elebake answer hash add unitan SYSINIT kl fish-2 hash no-such 2>&1 | grep -q "no such policy"; then
     pass "a missing template policy is refused"
   else
     fail "missing template accepted"
   fi
+  if run_elebake answer hash add unitan SYSINIT kl fish-2 nothere react-note 2>&1 | grep -q "no such secret at hand" \
+     && run_elebake answer hash add unitan SYSINIT kl 'fish/2' hash react-note 2>&1 | grep -q "record names" \
+     && [ ! -e "$TEST_DIR/foundation/expectations/fish-2" ]; then
+    pass "a secret that is not at hand and a name that is no record name are refused"
+  else
+    fail "refusals: $(run_elebake answer hash add unitan SYSINIT kl fish-2 nothere react-note 2>&1 | tail -2)"
+  fi
+  local again="" differ=""
+  again=$(run_elebake answer hash add unitan SYSINIT kl fish-1 hash react-note 2>&1)
+  unit_keep short "$(printf '%064d' 1)"
+  differ=$(run_elebake answer hash add unitan SYSINIT kl fish-1 short react-note 2>&1)
+  if printf '%s\n' "$again" | grep -q "already stored (unchanged)" && [ ! -e "$TEST_DIR/.tmp/secret/hash" ] \
+     && printf '%s\n' "$differ" | grep -q "different content" \
+     && run_elebake expectation add fish-1 string kl "$(printf '%064d' 0)" 2>&1 | grep -q "never travels as an argument"; then
+    pass "the same hash again is a no-op and the kept file goes, a differing one is refused, expectation add refuses the name of a secret expectation"
+  else
+    fail "re-add: $(printf '%s\n' "$again" | tail -2)"
+  fi
+  run_elebake secret drop short > /dev/null 2>&1
+  unit_keep bare "$h"
+  run_elebake expectation secret add fish-9 kl bare > /dev/null 2>&1
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-9" 2>/dev/null)" = "secret kl $h" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-9")" = 600 ] && [ ! -e "$TEST_DIR/.tmp/secret/bare" ]; then
+    pass "expectation secret add writes the record from the named secret, mode 0600, and the kept file goes"
+  else
+    fail "expectation secret add: $(ls -l "$TEST_DIR/foundation/expectations" "$TEST_DIR/.tmp/secret" 2>&1)"
+  fi
+  run_elebake expectation drop fish-9 > /dev/null 2>&1
+  if run_elebake expectation add fish-9 secret kl "$(printf '%064d' 0)" 2>&1 | grep -q "never travels as an argument" \
+     && [ ! -e "$TEST_DIR/foundation/expectations/fish-9" ]; then
+    pass "expectation add refuses the type word secret"
+  else
+    fail "type word secret by hand accepted"
+  fi
+  local out=""
+  ( umask 077; printf 'string kl %s\n' "$h" > "$TEST_DIR/foundation/expectations/fish-1" )
+  out=$(run_elebake expectation secret from string 2>&1; run_elebake expectation secret from string 2>&1)
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-1")" = "secret kl $h" ] && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-1")" = 600 ] \
+     && printf '%s\n' "$out" | grep -q "fish-1: type word secret" && printf '%s\n' "$out" | grep -q "says secret already" \
+     && ! printf '%s\n' "$out" | grep -q "$h"; then
+    pass "expectation secret from string gives a record from before the type word its type word, once, and prints no hash"
+  else
+    fail "apply: $(printf '%s\n' "$out" | grep -v "$h" | tail -3)"
+  fi
   if run_elebake stage earlboot mk unitan > /dev/null 2>&1 \
+     && [ "$(stat -f %Lp "$TEST_DIR/.staging/$sid/hooks/earlboot")" = 500 ] \
+     && ! grep -q "@elebake-expectation:" "$TEST_DIR/.staging/$sid/hooks/earlboot" \
      && grep -q "^GATE='fish_1'" "$TEST_DIR/.staging/$sid/hooks/earlboot" \
      && grep -q "_m=\$(measure_answer 'kl' 2>/dev/null); _want='$h'" "$TEST_DIR/.staging/$sid/hooks/earlboot"; then
     pass "the class renders into the earlboot script with its salted hash as the want"
@@ -4657,12 +5325,13 @@ test_answer_family() {
   else
     fail "answer drop left: $(ls -R "$TEST_DIR/foundation" 2>&1 | grep fish; cat "$TEST_DIR/.staging/$sid/phases/SYSINIT" 2>&1)"
   fi
-  printf 'measure_answer_matched() { printf "%%s\\n" "${ELV_ANSWER_MATCHED:-0}"; }\n' >> "$fix/earlboot/measure.sh"
+  printf 'measure_answer_matched() { if [ "${ELV_ANSWER_MATCHED+set}" = set ]; then printf "%%s\\n" "$ELV_ANSWER_MATCHED"; else printf "0\\n"; fi; }\n' >> "$fix/earlboot/measure.sh"
   printf 'answer_matched_act() { ELV_ANSWER_MATCHED=1; }\nspool_act() { :; }\n' >> "$fix/earlboot/action.sh"
   run_elebake trigger add note-fail when_fail spool_act > /dev/null
   run_elebake policy add react-miss tg > /dev/null
   run_elebake policy trigger add react-miss note-fail > /dev/null
-  run_elebake answer hash add unitan SYSINIT kl fish-1 "$h" react-note > /dev/null 2>&1
+  unit_keep hash "$h"
+  run_elebake answer hash add unitan SYSINIT kl fish-1 hash react-note > /dev/null 2>&1
   run_elebake answer catchall add unitan SYSINIT kl fish-any react-miss > /dev/null 2>&1
   if [ "$(cat "$TEST_DIR/foundation/expectations/fish-any")" = "byte kl 1" ] \
      && grep -q "^measure_answer_matched " "$TEST_DIR/foundation/claims/fish-any" \
@@ -4680,7 +5349,7 @@ test_answer_family() {
   else
     fail "answer add without salt: $(run_elebake answer add unitan SYSINIT kl fish-3 react-note 2>&1 | head -2)"
   fi
-  run_elebake stage kenv add unitan loader.trust.kl.salt abc > /dev/null 2>&1
+  unit_secret_kenv unitan loader.trust.kl.salt abc > /dev/null 2>&1
   local tf="$TEST_BASE_DIR/answers-$TESTS_RUN.txt"
   printf '# name template word\nfish-7  react-note  tuesday only\nfish-8  react-note\n' > "$tf"
   chmod 0644 "$tf"
@@ -4692,8 +5361,9 @@ test_answer_family() {
   chmod 0600 "$tf"
   run_elebake answer file add unitan SYSINIT kl "$tf" > /dev/null 2>&1
   local h7 h8; h7=$(printf '%s' "abctuesday only" | sha256 -q); h8=$(printf '%s' abc | sha256 -q)
-  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-7")" = "string kl $h7" ] \
-     && [ "$(cat "$TEST_DIR/foundation/expectations/fish-8")" = "string kl $h8" ] \
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-7")" = "secret kl $h7" ] \
+     && [ "$(cat "$TEST_DIR/foundation/expectations/fish-8")" = "secret kl $h8" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-7")" = 600 ] && [ -z "$(ls "$TEST_DIR/.tmp/secret" 2>/dev/null)" ] \
      && grep -qx "fish-7" "$TEST_DIR/.staging/$sid/phases/SYSINIT" && grep -qx "fish-8" "$TEST_DIR/.staging/$sid/phases/SYSINIT"; then
     pass "answer file add: the word is the rest of the line with its spaces, an absent word is the empty answer, salt from stage kenv"
   else
@@ -4707,6 +5377,123 @@ test_answer_family() {
     fail "answer file drop left: $(ls "$TEST_DIR/foundation/expectations" "$TEST_DIR/foundation/policies" 2>&1 | grep fish)"
   fi
   rm -f "$tf"
+}
+
+test_answer_secret_path() {
+  test_header "the hash of a sentinel answer travels as a path: from the table into the record, shown redacted, checked and rendered without a trace, dumped as a bundle file, dropped by the redacted filter"
+  test_setup
+  run_elebake stage add unitas > /dev/null 2>&1
+  fixture_containers unitas
+  local fix="$FIXTURE_WORK/stand/efi/loader/local"
+  printf 'measure_answer() { $KENV -q "loader.trust.$1.answer" 2>/dev/null; }\n' >> "$fix/earlboot/measure.sh"
+  printf 'spool_act() { :; }\n' >> "$fix/earlboot/action.sh"
+  printf 'when_pass() { [ "$GATE_VERDICT" = pass ]; }\n' >> "$fix/earlboot/policy.sh"
+  run_elebake gate add tg > /dev/null
+  run_elebake trigger add note-pass when_pass spool_act > /dev/null
+  run_elebake policy add react-note tg > /dev/null
+  run_elebake policy trigger add react-note note-pass > /dev/null
+  run_elebake expectation add plain string loader.trust.kl.x 42 > /dev/null
+  run_elebake claim add plain measure_kenv - - plain > /dev/null
+  local sid word="Bait word 5c1e77a9" salt=Bait0a1b2c3d4e5f h out hits
+  sid=$(basename "$(readlink "$TEST_DIR/stage/unitas")")
+  h=$(printf '%s%s' "$salt" "$word" | sha256 -q)
+  unit_secret_kenv unitas loader.trust.kl.salt "$salt" > /dev/null 2>&1
+  local tf="$TEST_DIR/table"
+  ( umask 077; printf '# name template word\nfish-7  react-note  %s\n' "$word" > "$tf" )
+  out=$(run_elebake answer file add unitas SYSINIT kl "$tf" 2>&1)
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-7" 2>/dev/null)" = "secret kl $h" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-7")" = 600 ] \
+     && [ -z "$(ls "$TEST_DIR/.tmp/secret" 2>/dev/null)" ] \
+     && grep -qx "fish-7" "$TEST_DIR/.staging/$sid/phases/SYSINIT" \
+     && ! printf '%s\n' "$out" | grep -q -e "$h" -e "$word"; then
+    pass "answer file add moves the hash into the record (0600), binds the class, leaves no scratch file and prints neither word nor hash"
+  else
+    fail "answer file add: $(printf '%s\n' "$out" | grep -v -e "$h" -e "$word" | tail -3)"
+  fi
+  rm -f "$tf"
+  out=$(run_elebake expectation show 2>&1; run_elebake claim show 2>&1; run_elebake gate show 2>&1; run_elebake answer show unitas 2>&1; run_elebake stage phase policy ensure unitas SYSINIT fish-7 2>&1)
+  if printf '%s\n' "$out" | grep -q '^# fish-7: <redacted>' \
+     && printf '%s\n' "$out" | grep -q '^# fish-7 (container form): .*_want=<redacted>' \
+     && printf '%s\n' "$out" | grep -q '^# plain: MEASUREMENT_STRING("loader.trust.kl.x", 42)' \
+     && ! printf '%s\n' "$out" | grep -q -e "$h"; then
+    pass "expectation, claim and gate show print a secret expectation redacted and a public one in full; the binding checks carry no hash"
+  else
+    fail "show: $(printf '%s\n' "$out" | grep -v -e "$h" | grep 'fish-7\|plain' | head -6)"
+  fi
+  out=$(run_elebake dump 2>/dev/null)
+  if printf '%s\n' "$out" | grep -q "foundation import 'expectations' \"\$ELEBAKE_ARCHIVE_BASE/foundation/expectations/fish-7\"" \
+     && printf '%s\n' "$out" | grep -q "expectation add 'plain' 'string' 'loader.trust.kl.x' '42'" \
+     && ! printf '%s\n' "$out" | grep -q -e "expectation add 'fish-7'" -e "$h"; then
+    pass "the dump names a secret expectation as a file of the bundle, a public one as its replay"
+  else
+    fail "dump: $(printf '%s\n' "$out" | grep -v -e "$h" | grep 'expectation\|foundation import')"
+  fi
+  out=$(run_elebake stage earlboot mk unitas 2>&1)
+  if [ "$(grep -c "_m=\$(measure_answer 'kl' 2>/dev/null); _want='$h'" "$TEST_DIR/.staging/$sid/hooks/earlboot" 2>/dev/null)" = 1 ] \
+     && ! grep -q '@elebake-expectation:' "$TEST_DIR/.staging/$sid/hooks/earlboot" \
+     && [ "$(stat -f %Lp "$TEST_DIR/.staging/$sid/hooks/earlboot")" = 500 ] \
+     && [ ! -e "$TEST_DIR/.staging/$sid/hooks/earlboot.new" ] && [ ! -e "$TEST_DIR/.staging/$sid/hooks/earlboot.new.fill" ] \
+     && ! printf '%s\n' "$out" | grep -q -e "$h"; then
+    pass "stage earlboot mk fills the hash into the hook by path: the want is there once, no mark left, mode 0500, nothing printed"
+  else
+    fail "earlboot mk: $(grep -c "_want=" "$TEST_DIR/.staging/$sid/hooks/earlboot" 2>&1) wants; $(ls -l "$TEST_DIR/.staging/$sid/hooks" 2>&1 | tail -4)"
+  fi
+  local kd="$TEST_BASE_DIR/dump-$TESTS_RUN.kenv"
+  printf 'loader.trust.kl.answer="aa"\n' > "$kd"
+  out=$(run_elebake stage earlboot test unitas "$kd" 2>&1)
+  if printf '%s\n' "$out" | grep -q "earlboot test run of unitas: exit 0" \
+     && [ ! -f "$TEST_DIR/.staging/$sid/hooks/earlboot.test" ] && [ ! -f "$TEST_DIR/.staging/$sid/hooks/earlboot.test.fill" ] \
+     && ! printf '%s\n' "$out" | grep -q -e "$h" -e '@elebake-expectation:'; then
+    pass "stage earlboot test renders, fills and runs the same way and leaves nothing behind"
+  else
+    fail "earlboot test: $(printf '%s\n' "$out" | grep -v -e "$h" | tail -4)"
+  fi
+  rm -f "$kd"
+  mkdir -p "$TEST_DIR/bundle"
+  ( umask 077; cp "$TEST_DIR/foundation/expectations/fish-7" "$TEST_DIR/bundle/fish-9"; printf 'string kl nohash\n' > "$TEST_DIR/bundle/fish-bad" )
+  out=$(run_elebake foundation import expectations "$TEST_DIR/bundle/fish-9" 2>&1; run_elebake foundation import expectations "$TEST_DIR/bundle/fish-9" 2>&1; run_elebake foundation import expectations "$TEST_DIR/bundle/fish-bad" 2>&1; run_elebake foundation import claims "$TEST_DIR/bundle/fish-9" 2>&1)
+  if [ "$(cat "$TEST_DIR/foundation/expectations/fish-9" 2>/dev/null)" = "secret kl $h" ] \
+     && [ "$(stat -f %Lp "$TEST_DIR/foundation/expectations/fish-9")" = 600 ] \
+     && [ ! -e "$TEST_DIR/foundation/expectations/fish-bad" ] \
+     && printf '%s\n' "$out" | grep -q "fish-9 imported" && printf '%s\n' "$out" | grep -q "fish-9 already stored (unchanged)" \
+     && printf '%s\n' "$out" | grep -q "not the record of an answer hash" && printf '%s\n' "$out" | grep -q "only expectations travel as files" \
+     && ! printf '%s\n' "$out" | grep -q -e "$h"; then
+    pass "foundation import moves a record file into the arsenal (0600), idempotent; a line that is no answer hash and another family are refused"
+  else
+    fail "foundation import: $(printf '%s\n' "$out" | grep -v -e "$h" | tail -5)"
+  fi
+  rm -rf "$TEST_DIR/bundle"
+  rm -f "$TEST_DIR/foundation/expectations/fish-9"
+  local coll="$TEST_BASE_DIR/coll-$TESTS_RUN"
+  cat > "$coll" <<'FEOF'
+"$ELEBAKE_ARCHIVE_BASE"/foundation/expectations/fish-7
+"$ELEBAKE_ARCHIVE_BASE"/foundation/claims/fish-7
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/baselines/LOADER_TRUST_WORD_SECRET
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/baselines/LOADER_TRUST_UNLOCK_DURESS
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/baselines/LOADER_TRUST_RECORD_SALT
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/baselines/LOADER_TRUST_IMAGES_DIGEST
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/kenv/loader.trust.kl.salt
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/kenv/loader.trust.kl.answer
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/kenv/loader.trust.kl.answer.first
+"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/kenv/loader.trust.kl.question
+FEOF
+  run_elebake filter redacted "$coll" "$coll.red" > /dev/null 2>&1
+  if [ "$(grep -c '^# dropped (redacted)' "$coll.red" 2>/dev/null)" = 7 ] \
+     && grep -q '^# dropped (redacted).*foundation/expectations/fish-7$' "$coll.red" \
+     && grep -q '^"$ELEBAKE_ARCHIVE_BASE"/foundation/claims/fish-7$' "$coll.red" \
+     && grep -q '^"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/baselines/LOADER_TRUST_IMAGES_DIGEST$' "$coll.red" \
+     && grep -q '^"$ELEBAKE_ARCHIVE_BASE"/.staging/stage-x/kenv/loader.trust.kl.question$' "$coll.red"; then
+    pass "filter redacted drops the expectation records, the secret baselines and the secret kenv leaves, and keeps the public records"
+  else
+    fail "filter redacted: $(cat "$coll.red" 2>&1)"
+  fi
+  rm -f "$coll" "$coll.red"
+  hits=$(grep -rls -e "$h" "$TEST_DIR" | grep -v -e '/foundation/expectations/fish-7$' -e "/hooks/earlboot$")
+  if [ -z "$hits" ] && [ -z "$(grep -rls -e "$word" "$TEST_DIR")" ]; then
+    pass "the hash is in its record and in the rendered hook and nowhere else, the word nowhere: no trace, no batch file, no scratch"
+  else
+    fail "a secret left its path: $(printf '%s\n' "$hits" | sed "s|$TEST_DIR/||" | head -5) $(grep -rls -e "$word" "$TEST_DIR" | sed "s|$TEST_DIR/||" | head -3)"
+  fi
 }
 
 test_elvboot_report() {
@@ -4832,7 +5619,7 @@ test_elvboot_report() {
   fi
   run_elebake setenv ELEBAKE_INTERPRETER_report_render sh > /dev/null 2>&1
   fixture_worktree unitrp
-  run_elebake stage baseline add unitrp LOADER_TRUST_RECORD_SALT string 0123456789abcdef0123456789abcdef > /dev/null 2>&1
+  unit_secret_baseline unitrp LOADER_TRUST_RECORD_SALT string 0123456789abcdef0123456789abcdef > /dev/null 2>&1
   run_elebake stage baseline add unitrp LOADER_TRUST_IMAGES_DIGEST digest 1111111111111111111111111111111111111111111111111111111111111111 > /dev/null 2>&1
   run_elebake stage kenv add unitrp loader.trust.kernellock.pcr.expected aaaa > /dev/null 2>&1
   run_elebake stage witness add unitrp zcard-a da1p3 > /dev/null 2>&1
@@ -5014,7 +5801,7 @@ test_container_emitters() {
   run_elebake policy add kp kl > /dev/null
   run_elebake policy trigger add kp hand > /dev/null
   run_elebake stage phase policy add unitem PHASE_TWO kp > /dev/null 2>&1
-  run_elebake stage baseline add unitem LOADER_TRUST_WORD_SECRET string 00112233445566778899aabbccddeeff > /dev/null
+  unit_secret_baseline unitem LOADER_TRUST_WORD_SECRET string 00112233445566778899aabbccddeeff > /dev/null
   if run_elebake stage baseline show unitem LOADER_TRUST_WORD_SECRET | grep -q "<redacted>" \
      && ! run_elebake stage baseline show unitem LOADER_TRUST_WORD_SECRET | grep -q "00112233445566778899aabbccddeeff"; then
     pass "baseline show redacts a secret's value (head line and -D line)"
@@ -5531,7 +6318,7 @@ test_repo_no_working_notes() {
 # parallel_main - as in the architecture suite
 parallel_main() {
   local outdir rc=0 t
-  outdir=$(mktemp -d "${TMPDIR:-/tmp}/elebake-unit-par.XXXXXX") || exit 1
+  outdir=$(mktemp -d "$TMPDIR/elebake-unit-par.XXXXXX") || exit 1
   echo "${COLOR_BLUE}elebake Unit Test Suite (parallel, -P $MAXPROCS)${COLOR_RESET}"
   echo ""
   local tests
@@ -5592,6 +6379,8 @@ main() {
   should_run_test test_openpgp_add_variants
   should_run_test test_backend_import_copies_file
   should_run_test test_stage_add_idempotent
+  should_run_test test_stage_add_parent
+  should_run_test test_stage_tpm_code
   should_run_test test_stage_filter_roundtrip
   should_run_test test_stage_keybindings
   should_run_test test_stage_import_cascade
@@ -5613,6 +6402,7 @@ main() {
   should_run_test test_batch_fail_fast_default
   should_run_test test_batch_exit_survives_a_closed_pipe
   should_run_test test_environment_scan_ignores_stray_files
+  should_run_test test_environment_unset_variable_stops
   should_run_test test_batch_pin_governs_next_line
   should_run_test test_binary_runs_in_one_process
   should_run_test test_compile_writes_the_script
@@ -5643,6 +6433,7 @@ main() {
   should_run_test test_manifest_covers_what_travels
   should_run_test test_manifest_verify_and_bundle_pairing
   should_run_test test_seal_attest_restore_admissibility
+  should_run_test test_restore_format2_lifts_secrets
   should_run_test test_backup_records_and_rollback
   should_run_test test_stage_dump_minimized
   should_run_test test_stage_prerequisites_lists
@@ -5665,12 +6456,14 @@ main() {
   should_run_test test_stage_tree_prune
   should_run_test test_export_serial_last
   should_run_test test_stage_baseline_prompt
+  should_run_test test_stage_baseline_secret_path
   should_run_test test_container_catalogs_and_binding
   should_run_test test_container_emitters
   should_run_test test_container_test_run
   should_run_test test_elvbootd_test_run
   should_run_test test_elvboot_report
   should_run_test test_answer_family
+  should_run_test test_answer_secret_path
   should_run_test test_dispatch_wrong_arity
   should_run_test test_filter_prune_orphans_only
   should_run_test test_repo_no_working_notes
